@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="ja" data-langs="ja en ko">
+<head>
+<meta charset="utf-8">
+<script src="i18n.v1.js"></script>
+<script src="lang.en.v1.js?v=1"></script>
+<script src="lang.ko.v1.js?v=1"></script>
+<script src="theme.v1.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPC駒メーカー | ココフォリア</title>
+<meta name="description" content="シナリオの NPC のデータをそのまま貼るか、数行のメモで打つと、ココフォリアの駒になります。ステータス・パラメータ・チャットパレットまで入った駒を、コピーしてココフォリアの盤面に貼るだけです。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="NPC駒メーカー">
+<meta property="og:title" content="NPC駒メーカー">
+<meta property="og:description" content="シナリオの NPC のデータをそのまま貼るだけで、ココフォリアの駒に。ステータス・チャットパレットまで入った駒を、コピーして盤面に貼るだけ。「×3」で同じ敵も増やせます。無料・登録不要。">
+<meta property="og:url" content="https://shiki365.github.io/npc-piece-maker/">
+<meta property="og:image" content="https://shiki365.github.io/npc-piece-maker/ogp.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="NPC駒メーカー － シナリオの NPC のデータから、ココフォリアの駒を作成">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  /* The shared look of the shiki365 tools ("Verdigris"): a tabletop at night (dark) and a character sheet (light).
+     This block is the same in every tool: its source is _dev/design/tool.css in the shiki365.github.io
+     repository (put in by _dev/design/apply.js). Rules for one tool only go after it, under "This tool only".
+     Ink-navy surfaces, paper-white text, one verdigris signal color that is never confused with the
+     orange warnings. Headings sit on a rule like the sections of a character sheet; every control has the
+     same visible edge; the preview is left plain so nothing looks like part of the user's design.
+     Sections: tokens (dark, light) / page / panel and tabs / rows and controls / preview column / notes. */
+  :root {
+    color-scheme: dark;
+    --bg: #10141a; --panel: #171c24; --raised: #1e242e; --line: #2c3440; --line-soft: #222a35;
+    --frame: #6b7686;   /* edges of boxes and controls: 3:1 or more against --bg and --panel */
+    --fg: #e9e6df; --muted: #9ba4ae; --accent: #5ccfc0; --link: #7fdccf;
+    --button: #5ccfc0; --button-fg: #06211d; --button-hover: #7adbce;
+    --field: #0c0f14; --control: #232b36; --control-hover: #2d3744;
+    --pick: #17302f; --warn: #ffb86b; --error: #ff8f8f; --danger-bg: #4a2529; --danger-line: #a05560;
+    --mono: Consolas, "BIZ UDGothic", ui-monospace, monospace;
+  }
+  /* Light: follows the OS, unless a choice made with the switch (theme.v1.js) sets data-theme. */
+  @media (prefers-color-scheme: light) { :root:not([data-theme=dark]) {
+    color-scheme: light;
+    --bg: #f3f0e9; --panel: #fcfbf7; --raised: #efece4; --line: #d6d1c5; --line-soft: #e7e3d9;
+    --frame: #8b8778;
+    --fg: #1b1f24; --muted: #585e66; --accent: #0e6a5c; --link: #0b5c50;
+    --button: #0e6a5c; --button-fg: #ffffff; --button-hover: #0a5448;
+    --field: #ffffff; --control: #efece4; --control-hover: #e3dfd4;
+    --pick: #dcefe9; --warn: #8a4b00; --error: #b3261e; --danger-bg: #f7dcdc; --danger-line: #c47b7b;
+  } }
+  :root[data-theme=light] {
+    color-scheme: light;
+    --bg: #f3f0e9; --panel: #fcfbf7; --raised: #efece4; --line: #d6d1c5; --line-soft: #e7e3d9;
+    --frame: #8b8778;
+    --fg: #1b1f24; --muted: #585e66; --accent: #0e6a5c; --link: #0b5c50;
+    --button: #0e6a5c; --button-fg: #ffffff; --button-hover: #0a5448;
+    --field: #ffffff; --control: #efece4; --control-hover: #e3dfd4;
+    --pick: #dcefe9; --warn: #8a4b00; --error: #b3261e; --danger-bg: #f7dcdc; --danger-line: #c47b7b;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; font-size: 13px; line-height: 1.5; }
+
+  /* ---- Page */
+  header { padding: 10px 20px 14px; border-bottom: 1px solid var(--line); }
+  .topline { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; margin-bottom: 8px; }
+  .prefs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; }
+  h1 { margin: 0 0 4px; font-size: 18px; line-height: 1.4; letter-spacing: .02em; }
+  /* The mark: a small die seen from a corner. */
+  h1::before { content: ""; display: inline-block; width: 9px; height: 9px; margin: 0 11px 0 3px;
+               background: var(--accent); transform: rotate(45deg); vertical-align: 2px; }
+  header p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; max-width: 84em; }
+  .home-link { display: inline-block; color: var(--muted); font-size: 12px; text-decoration: none; }
+  .home-link:hover { color: var(--fg); text-decoration: underline; }
+  .home-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .lang-switch, .theme-switch { margin: 0; color: var(--muted); font-size: 12px; }
+  .lang-switch a { color: var(--link); text-underline-offset: 3px; }
+  .lang-switch a[aria-current] { color: var(--fg); font-weight: 700; text-decoration: none; }
+  .theme-switch::before { content: "◐ " / ""; }
+  .theme-switch button { background: none; border: 0; border-radius: 0; padding: 0; min-height: 0; font: inherit;
+                         color: var(--link); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .theme-switch button:hover { background: none; color: var(--fg); }
+  .theme-switch button[aria-pressed=true] { color: var(--fg); font-weight: 700; text-decoration: none; }
+
+  main { display: grid; gap: 20px; padding: 16px 20px 40px;
+         grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; } header, footer { padding-inline: 12px; } }
+
+  /* ---- Panel and tabs */
+  .panel { background: var(--panel); border: 1px solid var(--frame); border-radius: 6px; padding: 0 14px 16px; min-width: 0; }
+  .tabbar { display: flex; gap: 0; margin: 0 -14px; padding: 0; border-bottom: 1px solid var(--line);
+            position: sticky; top: 0; background: var(--raised); z-index: 2; border-radius: 5px 5px 0 0;
+            /* Labels too long for a narrow screen (another language) scroll here instead of widening the panel. */
+            overflow-x: auto; scrollbar-width: none; }
+  .tabbar button { flex: 1 0 auto; border: 0; border-radius: 0; white-space: nowrap; background: transparent;
+                   color: var(--muted); padding: 9px 6px 10px; font-size: 12.5px; }
+  .tabbar button:hover { background: transparent; color: var(--fg); }
+  .tabbar button[aria-selected=true] { color: var(--fg); font-weight: 700; background: var(--panel);
+                                        box-shadow: inset 0 -2px 0 var(--accent); }
+  .tabbar button:focus-visible { outline-offset: -2px; }
+  /* On a phone, five short tabs fit without scrolling. */
+  @media (max-width: 480px) { .tabbar button { padding-inline: 3px; font-size: 12px; } }
+
+  /* A section of the sheet: its name sits on the rule. */
+  fieldset { border: 0; border-top: 1px solid var(--line); margin: 18px 0 0; padding: 2px 0 0; min-width: 0; }
+  section > fieldset:first-child, form > fieldset:first-child { border-top-color: transparent; margin-top: 8px; }
+  legend { padding: 0 10px 0 0; color: var(--fg); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+  legend::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 0 2px;
+                   background: var(--accent); transform: rotate(45deg); vertical-align: 1px; }
+
+  /* ---- Rows and controls */
+  .row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; align-items: center; margin-top: 8px; }
+  .row > label { color: var(--muted); font-size: 12.5px; }
+  .row.wide { grid-template-columns: minmax(0, 1fr); }
+  .row.sub > label { padding-left: 10px; border-left: 2px solid var(--line); }
+  .with-value { display: grid; grid-template-columns: minmax(0, 1fr) 52px; gap: 8px; align-items: center; }
+  .with-value output, .color-alpha output { color: var(--fg); text-align: right; font-family: var(--mono); font-size: 12px;
+                                            font-variant-numeric: tabular-nums; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; }
+  .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; }
+  .trio span { display: grid; gap: 2px; color: var(--muted); font-size: 11px; }
+  .color-alpha { display: grid; grid-template-columns: 56px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+  .checks { display: grid; gap: 5px; }
+
+  select, input[type=text], input[type=number], textarea {
+    width: 100%; background-color: var(--field); color: var(--fg); font: inherit;
+    border: 1px solid var(--frame); border-radius: 4px; padding: 4px 8px; min-height: 28px; }
+  /* Own arrow for the pull-downs, drawn with two gradients so it follows the theme. */
+  select { appearance: none; -webkit-appearance: none; padding-right: 26px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+  input[type=number] { font-family: var(--mono); }
+  select:hover, input[type=text]:hover, input[type=number]:hover, textarea:hover { border-color: var(--fg); }
+  input[type=color] { width: 100%; height: 28px; padding: 2px; background: var(--field);
+                      border: 1px solid var(--frame); border-radius: 4px; cursor: pointer; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border: 0; border-radius: 2px; }
+  input[type=color]::-moz-color-swatch { border: 0; border-radius: 2px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 20px; margin: 0; }
+  input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 15px; height: 15px; vertical-align: -3px; margin: 0 5px 0 0; }
+  select:focus-visible, input:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px; }
+  .desc { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
+  .desc b { color: var(--fg); }
+  .desc code { font-family: var(--mono); color: var(--fg); }
+  .check { color: var(--fg); cursor: pointer; }
+  .tag31 { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid var(--line); border-radius: 3px;
+           color: var(--muted); font-family: var(--mono); font-size: 10px; line-height: 1.5; vertical-align: 1px; }
+
+  button { background: var(--control); color: var(--fg); border: 1px solid var(--frame);
+           border-radius: 4px; padding: 5px 13px; font: inherit; cursor: pointer; }
+  button:hover { background: var(--control-hover); border-color: var(--fg); }
+  button.primary { background: var(--button); border-color: var(--button); color: var(--button-fg); font-weight: 700; }
+  button.primary:hover { background: var(--button-hover); border-color: var(--button-hover); }
+  button.small { padding: 3px 9px; font-size: 12px; }
+  button.danger:hover { background: var(--danger-bg); border-color: var(--danger-line); }
+  button:disabled { opacity: .45; cursor: default; }
+  .btns { display: flex; flex-wrap: wrap; gap: 5px; }
+
+  /* ---- Preview column */
+  .stage-wrap { position: sticky; top: 16px; display: grid; gap: 10px; min-width: 0; }
+  .stage { position: relative; overflow: hidden; border: 1px solid var(--frame); border-radius: 6px;
+           min-height: 240px; display: grid; place-items: center; padding: 28px 16px; }
+  .stage.bg-checker { background-color: #cfcfd6;
+    background-image: linear-gradient(45deg, #9a9aa5 25%, transparent 25% 75%, #9a9aa5 75%),
+                      linear-gradient(45deg, #9a9aa5 25%, transparent 25% 75%, #9a9aa5 75%);
+    background-size: 24px 24px; background-position: 0 0, 12px 12px; }
+  .stage.bg-dark { background-color: #26272e; }
+  .stage.bg-light { background-color: #f2f2f4; }
+  .stage.bg-scene { background: radial-gradient(ellipse at 30% 20%, #6d7fa8, transparent 60%),
+                    radial-gradient(ellipse at 80% 90%, #a8735a, transparent 55%), #2d3348; }
+  .frame-box { position: relative; outline: 1px dashed rgba(255, 64, 160, .85); outline-offset: 0; }
+  /* color-scheme must match the page inside, or Chromium paints the iframe opaque white (this page may be dark). */
+  .frame-box iframe { position: absolute; left: 0; top: 0; border: 0; background: transparent; transform-origin: 0 0; color-scheme: normal; }
+  .stage-info { position: absolute; left: 8px; bottom: 8px; padding: 1px 8px; border-radius: 3px; font-size: 11px;
+                color: #fff; background: rgba(0, 0, 0, .66); }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .bar .spacer { flex: 1; }
+  .bar select { width: auto; }
+  .bar input[type=text] { width: 160px; }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--frame); border-radius: 4px; overflow: hidden; }
+  .seg button { border: 0; border-right: 1px solid var(--line); border-radius: 0; padding: 4px 11px; background: transparent; }
+  .seg button:last-child { border-right: 0; }
+  .seg button:hover { background: var(--control); }
+  .seg button[aria-pressed=true] { background: var(--fg); color: var(--bg); font-weight: 700; }
+  .status { color: var(--muted); font-size: 12px; min-height: 1.5em; margin: 0; }
+  .status.error { color: var(--error); }
+  .size-note { color: var(--fg); font-size: 12.5px; }
+  .size-note b { font-family: var(--mono); font-size: 14px; color: var(--accent); }
+
+  .tester, .source-url { background: var(--panel); border: 1px solid var(--frame); border-radius: 6px; padding: 10px 12px; display: grid; gap: 8px; }
+  .tester h2, .source-url h2 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 400; }
+  .source-url .missing { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .source-url .warn { color: var(--warn); font-size: 12px; line-height: 1.7; }
+  .desc.warn-text { color: var(--warn); }
+  .custom { display: grid; grid-template-columns: 130px 110px minmax(0, 1fr); gap: 5px; align-items: center; }
+  .custom input[type=text] { width: 100%; }
+  @media (max-width: 560px) { .custom { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .custom .grow { grid-column: 1 / -1; } }
+  /* Save / copy is where the work ends: its own box with the signal color on its edge. */
+  .source-url + .bar, .tester + .bar { padding: 10px 12px; border: 1px solid var(--frame); border-radius: 6px; background: var(--raised);
+                                       box-shadow: inset 3px 0 0 var(--accent); }
+
+  details.css-out summary { cursor: pointer; color: var(--muted); }
+  details.css-out textarea { margin-top: 8px; height: 280px; font-family: var(--mono); font-size: 12px; white-space: pre; }
+
+  /* ---- Notes and footer */
+  .note { color: var(--muted); font-size: 12px; line-height: 1.85; margin: 0; }
+  .note code { font-family: var(--mono); background: var(--field); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--fg); }
+  .note h2 { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--fg); margin: 20px 0 6px; letter-spacing: .04em; }
+  .note h2::before { content: ""; flex: none; width: 6px; height: 6px; margin-left: 2px; background: var(--accent); transform: rotate(45deg); }
+  .note h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .note ol, .note ul { margin: 6px 0; padding-left: 1.5em; }
+  .note li::marker { color: var(--accent); }
+  .note b { color: var(--fg); }
+  .note a { color: var(--link); }
+  footer { border-top: 1px solid var(--line); padding: 14px 20px 40px; color: var(--muted); font-size: 12px; line-height: 1.9; }
+  footer a { color: var(--link); }
+
+  /* The font picker dialog (pcfonts.v2.js) reads the page variables; its fixed hover colors are set here. */
+  body .pcf-dialog { border-radius: 6px; border-color: var(--frame); }
+  body .pcf-list button.pcf-item:hover { background: var(--control); }
+  body .pcf-list button.pcf-item[aria-current=true] { background: var(--pick); }
+
+  /* ---- This tool only (NPC piece maker): the NPC's text on the left and the pieces on the right, so what is
+     typed and what comes out of it are seen side by side. The copy bar is where the work ends, so it stays in
+     view: at the top of the right column, or at the bottom of the window on a narrow screen. */
+  :root { --note-line: #3f4470; --note-bg: #1f2135; --note-fg: #c9ccff; --warn-line: #6b5230; --warn-bg: #2a2218;
+          --read-line: #2f5b55; --read-fg: #8fdcd1; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme=dark]) {
+    --note-line: #b9b7ae; --note-bg: #f4f3ee; --note-fg: #1d1c19; --warn-line: #d9b98a; --warn-bg: #fbf1e2;
+    --read-line: #9fcbc3; --read-fg: #0b5c50; } }
+  :root[data-theme=light] { --note-line: #b9b7ae; --note-bg: #f4f3ee; --note-fg: #1d1c19; --warn-line: #d9b98a; --warn-bg: #fbf1e2;
+    --read-line: #9fcbc3; --read-fg: #0b5c50; }
+
+  @media (min-width: 861px) { main { grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); } }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; align-items: start; }
+  @media (min-width: 1600px) {
+    .stack { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .copybar, .stack > .about { grid-column: 1 / -1; }
+  }
+  .card { background: var(--panel); border: 1px solid var(--frame); border-radius: 6px; padding: 12px 14px; display: grid;
+          grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+  .card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  /* Card titles look like the section names on the left: the mark, then the name. */
+  .card-head h2 { margin: 0; color: var(--fg); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+  .card-head h2::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 0 2px;
+    background: var(--accent); transform: rotate(45deg); vertical-align: 1px; }
+  .summary { color: var(--muted); font-size: 12px; margin: 0; }
+  .summary b { color: var(--fg); }
+  .note h2:first-child { margin-top: 0; }
+  .note .warn { color: var(--warn); }
+  .desc code { background: var(--field); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+
+  /* Left: the two ways to enter, the box, and how it is read. */
+  .mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+  .mode label { display: flex; align-items: center; padding: 6px 9px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+  .mode label:has(input:checked) { border-color: var(--frame); background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+  .mode input { flex: none; }
+  textarea#memo, textarea#table { margin-top: 8px; resize: vertical; line-height: 1.7; font-size: 12.5px; font-family: var(--mono); }
+  textarea#memo { min-height: 290px; }
+  textarea#table { min-height: 200px; white-space: pre; overflow: auto; tab-size: 12; }
+  textarea#optCommon { min-height: 80px; resize: vertical; line-height: 1.6; }
+  textarea#pasteJson { min-height: 70px; resize: vertical; margin-top: 8px; font-family: var(--mono); font-size: 12px; }
+  textarea[readonly] { opacity: .55; cursor: not-allowed; }
+  .input-btns { margin-top: 8px; align-items: center; }
+  .panel .checks { margin-top: 10px; }
+  .rules { margin: 6px 0 8px; padding-left: 1.4em; }
+  .rules li::marker { color: var(--accent); }
+  .panel details { margin-top: 12px; }
+  .panel details > summary, .card details > summary { cursor: pointer; color: var(--fg); }
+  .panel details .btns { margin-top: 8px; }
+  details summary .summary { margin-left: 8px; }
+
+  /* Column and label choices: a name and a pull-down. */
+  .cols { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .col { display: grid; gap: 2px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised);
+         color: var(--fg); font-size: 11px; max-width: 100%; }
+  .col span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14em; font-weight: 700; }
+  .col select, .srcs select { width: auto; max-width: 100%; min-height: 24px; padding: 2px 24px 2px 6px; font-size: 11px; }
+  .col.off { opacity: .55; }
+  .col.unknown span::before { content: "？"; color: var(--warn); }
+
+  /* Notices. */
+  .warnings { border: 1px solid var(--warn-line); border-radius: 4px; background: var(--warn-bg); padding: 8px 10px; color: var(--warn);
+              font-size: 12px; line-height: 1.8; }
+  .panel .warnings { margin-top: 10px; }
+  .edited-note { border: 1px solid var(--note-line); border-radius: 4px; background: var(--note-bg); padding: 8px 10px; color: var(--note-fg);
+                 font-size: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .panel .edited-note { margin: 10px 0 0; }
+
+  /* The copy bar: the button names the piece it copies, and the line under it says what to do next. */
+  .copybar { position: sticky; top: 0; z-index: 3; display: grid; gap: 6px; padding: 10px 12px 8px 15px; background: var(--raised);
+             border: 1px solid var(--frame); border-radius: 6px; box-shadow: inset 3px 0 0 var(--accent); min-width: 0; }
+  .copy-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+  .copybar button.primary { min-width: 15em; max-width: 100%; padding: 8px 18px; font-size: 14px;
+                            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .copy-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .copy-count b { color: var(--fg); }
+  /* It must not lie on what the Tab key goes to, nor on the end of the page (it grows with the name of the piece). */
+  html { scroll-padding-top: 112px; }
+  @media (max-width: 860px) {
+    html { scroll-padding: 0 0 150px; }
+    .copybar { position: fixed; inset: auto 0 0 0; border-width: 1px 0 0; border-radius: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+    .copybar button.primary { flex: 1 1 12em; min-width: 0; }
+    .copybar .status { min-height: 0; }
+    body { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+  }
+
+  /* The list of pieces. */
+  .table-wrap { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: middle; }
+  th { white-space: nowrap; position: sticky; top: 0; background: var(--raised); color: var(--muted); font-weight: 400; z-index: 1; }
+  td.copy { width: 1%; white-space: nowrap; }
+  td.copy button { min-width: 8em; }
+  td.copy button.done { background: transparent; border-color: var(--line); color: var(--read-fg); }
+  td.copy button.done:hover { border-color: var(--fg); }
+  td.title { min-width: 7em; max-width: 14em; word-break: break-all; }
+  td.stat { color: var(--muted); word-break: break-all; }
+  td.num, td.from { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--control); }
+  tbody tr[aria-selected=true] { background: var(--pick); }
+  tbody tr[aria-selected=true] > td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+  tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .badge { display: inline-block; margin-left: 4px; padding: 0 5px; border: 1px solid var(--warn-line); border-radius: 3px; color: var(--warn);
+           font-size: 10px; vertical-align: 1px; white-space: nowrap; }
+  .empty-list { color: var(--muted); padding: 18px 14px; text-align: center; cursor: default; }
+  @media (max-width: 560px) { .col-pal, .col-from, td.num, td.from { display: none; } td.copy button { min-width: 0; } }
+
+  /* The chosen piece as a small sheet: exactly what will be pasted. */
+  .sheet { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px 10px; align-items: start; padding: 10px 12px;
+           border: 1px solid var(--line); border-radius: 4px; background: var(--raised); font-size: 12.5px; }
+  .sheet .k { color: var(--muted); font-size: 12px; padding-top: 1px; }
+  .sheet .v { min-width: 0; word-break: break-word; }
+  .sheet .v.lines { white-space: pre-wrap; }
+  .sheet .who { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; padding-bottom: 6px;
+                border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .sheet .who b { color: var(--fg); }
+  .sheet .who b.name { font-size: 15px; word-break: break-all; }
+  .sheet .hint { color: var(--muted); font-size: 11px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pill { border: 1px solid var(--line); border-radius: 3px; background: var(--panel); padding: 0 7px; color: var(--muted); font-size: 12px; line-height: 1.7;
+          overflow-wrap: anywhere; }
+  .pill b { color: var(--fg); font-family: var(--mono); font-weight: 700; }
+  .swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid var(--frame); border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+  .palette { margin: 0; padding: 6px 8px; background: var(--field); border: 1px solid var(--line); border-radius: 4px; max-height: 170px; overflow: auto;
+             white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+  @media (max-width: 480px) { .sheet { grid-template-columns: minmax(0, 1fr); gap: 3px; } .sheet .v { margin-bottom: 5px; } }
+
+  /* Its lines in the text, and what was read from each. A read part can be pressed to choose what it is. */
+  .srcs { display: grid; gap: 2px; margin-top: 8px; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px; }
+  .src { display: grid; grid-template-columns: 2.6em minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; padding: 4px 6px; font-size: 12px; align-items: start; }
+  .src .ln { color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+  .src .tx { white-space: pre-wrap; word-break: break-all; font-family: var(--mono); }
+  .src .rd { display: flex; flex-wrap: wrap; gap: 3px; }
+  .chip { border: 1px solid var(--read-line); border-radius: 3px; color: var(--read-fg); background: transparent; padding: 0 5px; font-size: 11px; line-height: 1.55; }
+  button.chip:hover { background: var(--control-hover); border-color: var(--fg); }
+  .chip.miss { border-color: var(--warn-line); color: var(--warn); }
+  .chip.none { border-color: var(--line); color: var(--muted); }
+  .src.skip .tx, .src.section .tx { color: var(--muted); }
+  .src.partial, .src.unread { background: var(--warn-bg); }
+  @media (max-width: 560px) { .src { grid-template-columns: 2.2em minmax(0, 1fr); } .src .rd { grid-column: 2; } }
+
+  /* Hand edits. */
+  .editor-body { display: grid; gap: 12px; min-width: 0; margin-top: 10px; }
+  .editor-body label { display: grid; gap: 2px; color: var(--muted); font-size: 11px; min-width: 0; align-content: start; }
+  .editor-body label.check { display: block; color: var(--fg); font-size: 12px; }
+  .editor-body h3 { margin: 0; font-size: 11px; color: var(--muted); font-weight: 400; letter-spacing: .08em; }
+  .editor-body .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .editor-body .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .editor-body textarea { min-height: 110px; resize: vertical; line-height: 1.6; }
+  .ed-block { display: grid; gap: 6px; align-content: start; min-width: 0; }
+  .ed-block > button { justify-self: start; }
+  .kv { display: grid; gap: 4px; align-items: center; }
+  .kv.three { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto auto; }
+  .kv.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
+  .flags { display: grid; gap: 4px; }
+  @media (max-width: 640px) { .editor-body .grid, .editor-body .two-col { grid-template-columns: minmax(0, 1fr); } }
+  details.json textarea { margin-top: 8px; height: 90px; resize: vertical; font-family: var(--mono); font-size: 11.5px; opacity: 1; cursor: text; word-break: break-all; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="topline">
+    <a class="home-link" href="https://shiki365.github.io/">‹ shiki365 のツール置き場</a>
+    <div class="prefs">
+      <p class="lang-switch" data-lang-switch></p>
+      <p class="theme-switch" data-theme-switch></p>
+    </div>
+  </div>
+  <h1>NPC駒メーカー</h1>
+  <p>シナリオの NPC のデータをそのまま貼るか、数行のメモで打つと、ココフォリアの駒になります。できた駒をコピーして、ココフォリアの盤面で Ctrl+V を押せば出てきます（ココフォリアが公式に用意している、駒を貼り付ける機能を使います）。何体かをまとめて読み取ることも、「×3」で同じ敵を増やすこともできます。すべてブラウザの中だけで処理され、入力した内容がどこかに送られることはありません。ココフォリアの非公式のツールです。</p>
+</header>
+
+<main>
+  <!-- Left: the NPCs' text and the settings -->
+  <div class="panel">
+    <nav class="tabbar" role="tablist" aria-label="入力と設定">
+      <button type="button" role="tab" id="tab-npc" aria-controls="panel-npc" data-tab="npc" aria-selected="true">NPC を入れる</button>
+      <button type="button" role="tab" id="tab-piece" aria-controls="panel-piece" data-tab="piece" aria-selected="false">駒の設定</button>
+      <button type="button" role="tab" id="tab-save" aria-controls="panel-save" data-tab="save" aria-selected="false">保存</button>
+    </nav>
+
+    <section role="tabpanel" id="panel-npc" aria-labelledby="tab-npc" data-tab-panel="npc">
+      <fieldset>
+        <legend id="inputTitle">NPC のデータ</legend>
+        <div class="mode" role="radiogroup" aria-label="入力のしかた">
+          <label><input type="radio" name="mode" value="memo"><span>文章から（シナリオ・メモ）</span></label>
+          <label><input type="radio" name="mode" value="table"><span>表から（スプレッドシート）</span></label>
+        </div>
+        <p class="edited-note" id="inputLocked" hidden>一覧を手直ししているので、入力欄は変えられません。下の「確定して、次の NPC へ」を押すと、手直しを残したまま入力欄が空になります。</p>
+        <textarea id="memo" data-mode="memo" spellcheck="false" aria-labelledby="inputTitle"></textarea>
+        <textarea id="table" data-mode="table" spellcheck="false" wrap="off" aria-labelledby="inputTitle"></textarea>
+        <div class="btns input-btns">
+          <button type="button" id="confirmChars" title="今の駒を一覧に残して、入力欄を空にします" disabled>確定して、次の NPC へ</button>
+          <button type="button" class="small" id="fillSample">例を入れる</button>
+        </div>
+        <div class="edited-note" id="oldWork" hidden>
+          <span>「キャラクター一括メーカー」で入れた NPC が、このブラウザに残っています。</span>
+          <button type="button" class="small" id="takeOldWork">引き継ぐ</button>
+        </div>
+        <div class="warnings" id="warnings" hidden></div>
+        <div id="columnsRow" hidden>
+          <p class="desc">列の使い方</p>
+          <div class="cols" id="columns"></div>
+        </div>
+      </fieldset>
+
+      <fieldset data-mode="memo">
+        <legend>読み取りかた</legend>
+        <div class="row"><label for="optRoll">技能の判定</label>
+          <select id="optRoll">
+            <option value="auto">自動（6 版は CCB&lt;=、7 版は CC&lt;=）</option>
+            <option value="ccb">CCB&lt;=（クトゥルフ 6 版）</option>
+            <option value="cc">CC&lt;=（クトゥルフ 7 版）</option>
+            <option value="d100">1d100&lt;=（そのほか）</option>
+            <option value="none">判定にしない（パラメータにする）</option>
+          </select></div>
+        <div class="row"><label for="optSuffix">「×3」の名前</label>
+          <select id="optSuffix">
+            <option value="alpha">A・B・C…</option>
+            <option value="number">1・2・3…</option>
+          </select></div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="optSecretRoll"> <span data-i18n>判定をシークレットダイスにする（<code>sCCB&lt;=</code>。結果は KP にだけ見えます）</span></label>
+          <label class="check"><input type="checkbox" id="optProse"> <span data-i18n>説明の文もキャラクターメモに入れる（<b>参加者にも見えます</b>。秘匿に注意）</span></label>
+        </div>
+        <details class="labels" id="labelsRow" hidden>
+          <summary>読み取ったラベル（<span id="labelsCount">0</span> 種類）と、その使い方</summary>
+          <p class="desc" data-i18n>違っていたら選び直します。<b>？</b> の付いたものは、よく使う技能・能力値の一覧に無い名前です。選び直しはこのブラウザが覚えていて、ほかの NPC やほかのシナリオにも効きます。</p>
+          <div class="cols" id="labels"></div>
+        </details>
+      </fieldset>
+
+      <fieldset>
+        <legend>書き方と取り込み</legend>
+        <details class="help" data-mode="memo" open>
+          <summary>書き方の説明</summary>
+          <div class="desc">
+            <span data-i18n><b>シナリオの NPC のデータは、そのまま貼っても読めます</b>。<code>STR12</code> <code>〈回避〉60％</code> <code>成功値70</code> <code>STR／DEX 60／50</code> <code>50%(25/10)</code> のような書き方の違いや、PDF からのコピーで崩れた所（<code>D EX</code> <code>7 5</code>、次の行にずれた数字）も読み取ります。「技能:」「武器:」「呪文:」のような見出しも見分けます。</span>
+            <ul class="rules">
+              <li data-i18n>うまく読めないときは、一覧で駒を選ぶと、<b>元の文の 1 行ずつに、何として読んだか</b>が出ます。読めなかった数字は橙で出ます</li>
+              <li data-i18n>読み取ったものを押すと、<b>技能・ステータス・パラメータ・使わない</b> から選び直せます。選び直しはこのブラウザが覚えていて、次の NPC にも効きます</li>
+              <li data-i18n>直し方: 何体かが 1 体にまとまったら、<b>NPC の間に空行</b>を入れる。名前が違ったら、<b>1 行目に名前だけ</b>を書く。数字が読めなかったら、<b>「目星 60」のようにラベルのすぐ後ろに数字</b>を書く</li>
+              <li data-i18n>1 体ずつ貼るときは、読み取れたのを確かめてから<b>「確定して、次の NPC へ」</b>を押します。今の駒が一覧に残り、入力欄が空になります（間違えたら「↶ 戻す」で戻せます）</li>
+            </ul>
+            <span data-i18n>自分で打つときは、<b>空行で区切って 1 体</b>。1 行目が名前で、<code>黒い影 ×3</code> と書くと 黒い影A〜C の 3 体になります。2 行目からは「<b>名前 数値</b>」を並べるだけです。</span>
+            <ul class="rules">
+              <li data-i18n><code>HP 20</code> <code>SAN 55/99</code> … HP・MP・SAN と <code>値/最大</code> の形は<b>ステータス</b></li>
+              <li data-i18n><code>STR 50</code> <code>DEX 80</code> <code>装甲 2</code> <code>DB +1d4</code> … 能力値などは<b>パラメータ</b>（DEX はイニシアチブにも入ります）</li>
+              <li data-i18n><code>回避 40</code> <code>かぎ爪 70 1d6+1d4</code> … そのほかは技能として<b>チャットパレット</b>に（<code>CCB&lt;=70 【かぎ爪】</code> と、ダメージの行）</li>
+              <li data-i18n><code>メモ: …</code> の行は<b>キャラクターメモ</b>に。<code>CCB&lt;=50 【幸運】</code> のようなコマンドの行は、そのままチャットパレットに。<code>差分: 通常 怒り</code> と書くと、立ち絵の差分の名前だけ先に入ります</li>
+            </ul>
+          </div>
+        </details>
+        <details class="help" data-mode="table" open>
+          <summary>書き方の説明</summary>
+          <p class="desc" data-i18n>Google スプレッドシートや Excel の表を、見出しの行ごとコピーして貼ります（1 行目は見出し、2 行目から 1 行に 1 体。CSV でも可）。<b>名前</b>・メモ・イニシアチブ・チャットパレット・差分 などの見出しはそのまま読み、それ以外の列は、<code>10/12</code> の形か HP・MP・SAN なら<b>ステータス</b>（<code>10</code> だけなら最大値も 10）、ほかは<b>パラメータ</b>にします。違っていたら、上の「列の使い方」で選び直せます。</p>
+        </details>
+        <details class="paste">
+          <summary>キャラクター作成サイトで作った駒を取り込む<span class="summary" id="pasteInfo"></span></summary>
+          <p class="desc">いあきゃら・キャラエノ・ゆとシートなどの「ココフォリア出力（コマ出力）」でコピーしたものを貼ると、1 体として一覧の最後に入ります。表示の設定やチャットパレットを直してから貼りたいときや、NPC の控えに加えておきたいときに使います。何体でも続けて取り込めます（画像は入りません）。</p>
+          <textarea id="pasteJson" spellcheck="false" aria-label="キャラクター作成サイトでコピーした駒のデータ" placeholder='{"kind":"character","data":{"name":"…"}}'></textarea>
+          <div class="btns">
+            <button type="button" class="small" id="pasteAdd">取り込む</button>
+            <button type="button" class="small danger" id="pasteClear" hidden>取り込んだ駒を消す</button>
+          </div>
+          <p class="status" id="pasteStatus" role="status" aria-live="polite"></p>
+        </details>
+      </fieldset>
+    </section>
+
+    <section role="tabpanel" id="panel-piece" aria-labelledby="tab-piece" data-tab-panel="piece" hidden>
+      <fieldset>
+        <legend>PL に見せないもの</legend>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="optSecret"> ステータスを非公開にする</label>
+          <label class="check"><input type="checkbox" id="optHide"> 盤面キャラクター一覧に表示しない</label>
+        </div>
+        <p class="desc" data-i18n>「非公開」にすると、駒の持ち主のほかには、ステータスと編集画面が見えなくなります（イニシアチブは ?? と出ます）。<b>「一覧に表示しない」だけでは隠れません</b>。駒からステータスを見られます。</p>
+      </fieldset>
+      <fieldset>
+        <legend>すべての駒に入れるもの</legend>
+        <div class="row"><label for="optSize">駒サイズ</label>
+          <input type="number" id="optSize" min="1" max="100" step="1" placeholder="空なら、ココフォリアの標準"></div>
+        <div class="row wide"><label for="optCommon">共通のチャットパレット</label>
+          <textarea id="optCommon" spellcheck="false"></textarea></div>
+        <p class="desc" data-i18n>共通のチャットパレットは、どの駒でも最後に足します。<code>{DEX}</code> と書くと、その駒の DEX の値に置き換わります。<code>:HP-1</code> と書くと、その駒の HP が 1 減ります。</p>
+      </fieldset>
+      <p class="desc">1 体だけ変えたいときは、一覧で駒を選んで「この駒を手直しする」から（表なら「非公開」「駒サイズ」の列でも）。</p>
+    </section>
+
+    <section role="tabpanel" id="panel-save" aria-labelledby="tab-save" data-tab-panel="save" hidden>
+      <fieldset>
+        <legend>プロジェクト</legend>
+        <div class="row wide"><span class="btns">
+          <button type="button" id="saveProject">プロジェクトを保存</button>
+          <button type="button" id="loadProject">プロジェクトを開く</button>
+          <button type="button" class="danger" id="resetAll">最初に戻す</button>
+        </span></div>
+        <p class="desc">入力した内容と一覧は、このブラウザに自動で保存されます。別の PC に移すときや、NPC の控えとして残しておくときは「プロジェクトを保存」を使ってください。</p>
+      </fieldset>
+    </section>
+  </div>
+
+  <!-- Right: the pieces. The copy bar comes first and stays in view. -->
+  <div class="stack">
+    <div class="copybar">
+      <div class="copy-row">
+        <button type="button" class="primary" id="copyPiece" disabled>駒をコピー</button>
+        <span class="copy-count" id="copyCount"></span>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </div>
+
+    <section class="card" aria-labelledby="listTitle">
+      <div class="card-head">
+        <h2 id="listTitle">できた駒（<span id="count">0</span> 体）</h2>
+        <span class="btns">
+          <button type="button" class="small" id="undo" title="元に戻す (Ctrl+Z)" disabled>↶ 戻す</button>
+          <button type="button" class="small" id="redo" title="やり直す (Ctrl+Y)" disabled>↷ 進む</button>
+        </span>
+      </div>
+      <div class="edited-note" id="editedNote" hidden>
+        <span>一覧を手直ししています。手直しをやめて、入力した内容から作り直すこともできます。</span>
+        <button type="button" class="small" id="rebuild">入力から作り直す</button>
+      </div>
+      <div class="warnings" id="notices" hidden></div>
+      <div class="table-wrap" id="listBox">
+        <table role="grid" aria-labelledby="listTitle">
+          <thead><tr><th>コピー</th><th>名前</th><th>ステータス</th><th class="col-pal">パレット</th><th class="col-from">元</th></tr></thead>
+          <tbody id="chars"></tbody>
+        </table>
+      </div>
+      <div class="btns">
+        <button type="button" class="small" id="addChar">＋ 駒を 1 体足す</button>
+        <button type="button" class="small" id="copyReset" title="別のルームにも貼るときに" hidden>✓ を消す</button>
+      </div>
+    </section>
+
+    <section class="card" id="pieceCard" aria-labelledby="pieceTitle" hidden>
+      <div class="card-head">
+        <h2 id="pieceTitle">選んでいる駒の中身</h2>
+        <span class="btns">
+          <button type="button" class="small" id="edUp">↑ 上へ</button>
+          <button type="button" class="small" id="edDown">↓ 下へ</button>
+          <button type="button" class="small" id="edCopy">複製</button>
+          <button type="button" class="small danger" id="edDelete">この 1 体を削除</button>
+        </span>
+      </div>
+      <div class="sheet" id="sheet"></div>
+      <details class="source" id="sourceRow" hidden open>
+        <summary>この駒の元の文と、読み取ったもの</summary>
+        <div class="srcs" id="sourceRows"></div>
+      </details>
+      <details class="editor" id="editor">
+        <summary>この駒を手直しする</summary>
+        <div class="editor-body" id="editorBody"></div>
+      </details>
+      <details class="json" id="jsonRow">
+        <summary>コピーされるデータ</summary>
+        <textarea id="jsonText" readonly spellcheck="false" aria-label="コピーされるデータ"></textarea>
+      </details>
+    </section>
+
+    <section class="card about">
+      <div class="note">
+        <h2>ココフォリアへの貼りかた</h2>
+        <ol>
+          <li>「（駒の名前）をコピー」のボタンを押します（一覧の「コピー」でも同じです）</li>
+          <li data-i18n>ココフォリアのルームで、<b>盤面の何もない所を 1 回クリックしてから Ctrl+V</b>（Mac は ⌘+V）を押すと、駒が出ます。盤面を右クリックして「貼り付け」でも同じです</li>
+          <li>このページに戻ると、ボタンが次の駒に変わっています。1 回のコピーで貼れるのは 1 体なので、駒の数だけ繰り返します</li>
+          <li data-i18n>立ち絵は、貼ったあとに入れます。駒をダブルクリックして編集画面を開き、左上のアイコンから画像を選びます（JPG・PNG・GIF・APNG。何枚かまとめてドロップできます）</li>
+        </ol>
+        <h2>知っておいてほしいこと</h2>
+        <ul>
+          <li>チャットの欄にカーソルがあるまま Ctrl+V を押すと、チャットに文字が入ってしまいます。消してから、盤面をクリックして貼り直してください</li>
+          <li data-i18n>貼った駒は、すぐ盤面に出ます。<b>PL に見せたくない NPC は、セッションの前に貼って「しまう」</b>で片付けておくと、マイキャラクター一覧から出せます</li>
+          <li>画像は、貼り付けでは入れられません（ココフォリアの決まりです）</li>
+          <li>キャラクターメモは、駒にマウスを合わせると表示されます。PL に見せたくないことは書かないでください</li>
+          <li>同じ名前の駒が 2 体いると、ココフォリアで発言するキャラクターを選ぶとき、片方しか選べません。「×3」で増やした駒には A・B・C が付きます</li>
+          <li>入力した内容は、このブラウザの中にだけ保存されます（ブラウザのサイトデータを消すと消えます）。残しておきたい NPC は「プロジェクトを保存」でファイルにしてください</li>
+          <li>シナリオから写した NPC のデータは、自分の卓で使う範囲で。駒のデータを人に配るときは、そのシナリオの作者の決まりを確かめてください</li>
+          <li class="warn" data-i18n>ココフォリアの非公式のツールです。公式に公開されている貼り付けの形（<a href="https://docs.ccfolia.com/developer-api/clipboard-api">Clipboard API</a>、ベータ版）で作っています。仕様が変わると、貼れなくなることがあります（2026-12-22 に公式の説明を確認）</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+</main>
+
+<input type="file" id="projectFile" accept=".json,application/json" hidden>
+
+<footer>
+  ブラウザだけで動く無料ツールです。作った駒は、自分のルームで自由に使えます。<br>
+  <span data-i18n>いずれのサービスとも関係のない<strong>非公式</strong>のツールです。</span><br>
+  <a href="https://shiki365.github.io/">ほかのツールも見る（shiki365 のツール置き場）</a> ・ <a href="https://shiki365.github.io/#contact">不具合の報告・感想</a> ・ <a href="https://marshmallow-qa.com/jisg2c3imbza76d">ほしいツールの要望（マシュマロ）</a> ・ <a href="https://sabunomisogi.booth.pm/items/8891048">開発を応援する（BOOTH）</a><br>
+  <span>v1.0</span> ・ <span>最終更新</span> 2026-12-22
+</footer>
+
+<script src="words.v1.js?v=1"></script>
+<script src="samples.v1.js?v=1"></script>
+<script src="parse.v1.js?v=1"></script>
+<script src="piece.v1.js?v=1"></script>
+<script src="app.v1.js?v=1"></script>
+</body>
+</html>
