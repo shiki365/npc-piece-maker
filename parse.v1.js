@@ -2,6 +2,7 @@
  * parse.v1.js - NPC notes, a pasted table or pasted pieces -> characters (no UI)
  *
  *   NpcParse.parseMemo(text, opts)   NPC notes and NPC data copied from scenarios (further down)
+ *   NpcParse.gaps(before, pasted, after)  the blank lines that keep a pasted NPC apart from its neighbours
  *   NpcParse.parse(text, overrides)  a table (TSV / CSV)
  *   NpcParse.parsePieces(text)       what character sheet sites copy for CCFOLIA (at the end)
  *
@@ -429,7 +430,8 @@
     };
     const skills = [], explicit = [], memo = [], prose = [];
     const weaponDamage = new Map();
-    let count = 1, section = "stats", weapon = "", lastSkill = null, strSeen = 0;
+    const times = new Map(); // how often HP, STR ... are given: more than once when several NPCs are joined
+    let count = 1, section = "stats", weapon = "", lastSkill = null;
     // read: what came out of the line, keys: the label each of them came from (to choose its kind again)
     const source = (l, state, read, keys) => c.source.push({ line: l.line, text: l.raw.join("\n"), state, read: read || [], keys: keys || [] });
 
@@ -532,7 +534,7 @@
         keys.push(k);   // one for each read.push() below
         if (kind === "ignore") { read.push(tr("（使わない）{label}", { label })); continue; }
         if (kind === "initiative") { c.initiative = it.value; read.push(tr("イニシアチブ {value}", { value: it.value })); continue; }
-        if (label === "STR") strSeen++;
+        if (known && kind !== "skill") times.set(label, (times.get(label) || 0) + 1);
         if (kind === "status") {
           const s = { label, value: it.value == null ? 0 : it.value, max: it.max == null ? (it.value == null ? 0 : it.value) : it.max };
           const at = c.status.findIndex(x => x.label === label);
@@ -585,7 +587,8 @@
     const who = c.name || tr("{line} 行目からの NPC", { line: c.line });
     const missed = c.source.filter(s => s.state === "partial" || s.state === "unread").map(s => s.line);
     if (missed.length) hints.push(tr("{who}: {lines} 行目に読めなかった数字があります。「ラベル 数字」（例: 目星 60）の形にすると読めます。", { who, lines: missed.slice(0, 4).join(", ") }));
-    if (strSeen > 1) hints.push(tr("{who}: 能力値が {n} 回出てきます。何体ぶんかがつながっているときは、NPC の間に空行を入れてください。", { who, n: strSeen }));
+    const [again, n] = [...times].reduce((most, x) => x[1] > most[1] ? x : most, ["", 1]);
+    if (n > 1) hints.push(tr("{who}: {label} が {n} 回出てきます。何体ぶんかがつながっているときは、NPC の間に空行を入れてください。", { who, label: again, n }));
     if (!c.status.length && !c.params.length && !skills.length && !explicit.length && c.source.length > 1) hints.push(tr("{who}: 数値を読み取れませんでした。", { who }));
     return c;
   }
@@ -620,6 +623,41 @@
     return { columns: [], chars, warnings, labels: [...labels.values()] };
   }
 
+  // ---------------------------------------------------------------- one NPC pasted after another
+  //
+  // A blank line ends an NPC, but one copied from a scenario comes without it: pasted right behind another NPC it
+  // would be read as more of that one. gaps() gives the line breaks missing in front of the pasted text and behind it.
+  // It is another NPC when it has a name, read alone, and gives something that the NPC it touches gives too (HP, STR,
+  // 回避 ...). Anything else may be the rest of the same NPC, copied separately, and is left as it is.
+
+  // What follows the damage in a line is about the weapon: ダメージ 1D8、長さ 1m、耐久力 12
+  // (the word stays: an empty line would end the NPC)
+  const ABOUT_WEAPON = /(ダメージ|威力)\s*:?\s*[+\-]?\d.*$/gm;
+  const charsOf = text => parseMemo(text.normalize("NFKC").replace(ABOUT_WEAPON, "$1")).chars;
+  const labelsOf = c => c.source.flatMap(l => l.keys).map(k => CANON.has(k) ? CANON.get(k).label : k);
+
+  function isAnother(above, below) {
+    const blank = /\n\s*\n/; // only the two that touch are read
+    const a = charsOf(above.trimEnd().split(blank).pop()).pop(), b = charsOf(below.trimStart().split(blank, 1)[0])[0];
+    if (!a || !b || !b.name) return false;
+    const given = new Set(labelsOf(a));
+    return labelsOf(b).some(label => given.has(label));
+  }
+
+  // -> { front, back }: "", "\n" or "\n\n"
+  function gaps(before, pasted, after) {
+    const none = { front: "", back: "" };
+    if (before.slice(before.lastIndexOf("\n") + 1).trim() && after.split("\n", 1)[0].trim()) return none; // put inside a line
+    const missing = (above, below) => {
+      if (!above.trim() || !below.trim()) return "";
+      const between = above.slice(above.trimEnd().length) + below.slice(0, -below.trimStart().length);
+      return "\n".repeat(Math.max(0, 3 - between.split("\n").length));
+    };
+    const front = missing(before, pasted), back = missing(pasted, after);
+    // in the middle of an NPC: neither half may be told from what was pasted
+    if ((front && !isAnother(before, pasted)) || (back && !isAnother(pasted, after))) return none;
+    return { front, back };
+  }
 
   // ---------------------------------------------------------------- pasted pieces
   //
@@ -659,5 +697,5 @@
     }));
   }
 
-  root.NpcParse = { parse, parseMemo, parsePieces, split, delimiterOf, splitFaces, numbered, key, KINDS, number, ROLLS };
+  root.NpcParse = { parse, parseMemo, gaps, parsePieces, split, delimiterOf, splitFaces, numbered, key, KINDS, number, ROLLS };
 })(typeof window !== "undefined" ? window : globalThis);

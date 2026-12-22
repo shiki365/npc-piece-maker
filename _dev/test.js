@@ -150,6 +150,52 @@ test("memo: names, editions, secret rolls, label choices, hints", () => {
   const h = P.parseMemo("A\nSTR 10\nB\nSTR 12\n\nHP 3\n\nC\n回避 ?40").warnings;
   assert.ok(h.some(w => /2 回出てきます/.test(w)), "two NPCs joined");
   assert.ok(h.some(w => /名前がありません/.test(w)), "no name");
+  assert.ok(P.parseMemo("番犬\nHP 9 MP 7\n黒い影\nHP 20\n踊り子\nHP 9").warnings.some(w => /番犬: HP が 3 回出てきます/.test(w)), "three NPCs without STR joined");
+});
+
+// One NPC pasted next to another (written here, in different ways): gaps() gives the missing blank line.
+const NPCS = [
+  "古書店の店主\nHP 12 MP 13 SAN 60/99\nSTR 9 DEX 8 DB +0\n目星 60 / 図書館 75 / こぶし 50 1d3+DB\nメモ: 58 歳。片目が悪い",
+  "【館の番犬】\nSTR12　CON10　DEX14\nHP：9　MP：7　DB：＋1D4\n技能：〈噛みつく〉55％（ダメージ1D6）、〈追跡〉80％\n暗がりから音もなく現れる。",
+  "黒い影 ×3\nHP 20 DEX 16 装甲 2\nかぎ爪 70 1d6+1d4 / 回避 40",
+  "▼怪しい薬屋─佐藤はな(さとうはな)\n年齢：41 歳\nSTR／CON 50／55 SIZ／DEX 60／45\n耐久力 11 正気度 40\n近接戦闘(格闘) 50%(25/10)、ダメージ 1D3+DB\n回避 35%(17/7)",
+  "■門番(もんばん)、屋敷の使用人\nS TR:7 0(14) D EX: 6 5\n耐久力\n1 4 MP:06\n技能\n〈こぶし〉 6 0 〈組み付き〉 4 5\n武器\n警棒\nダメージ1D6 ＋ DB、長さ1m、耐久力15\n猟銃\nダメージ2D6、装弾数2、耐久力12",
+  "名前: Alex\nHP 11/11 SAN 45\nSTR 65 DEX 70\n拳銃 55 1d10",
+];
+const put = (before, pasted, after) => { const g = P.gaps(before, pasted, after); return before + g.front + pasted + g.back + after; };
+
+test("gaps: an NPC pasted next to others stays one of its own", () => {
+  const pieces = text => JSON.stringify(P.parseMemo(text).chars.map(c => [c.name, c.status, c.params, c.commands]));
+  for (const a of NPCS) for (const b of NPCS) {
+    const two = a + "\n\n" + b;
+    assert.strictEqual(put(a, b, ""), two, "right behind");
+    assert.strictEqual(put(a + "\n", b, ""), two, "on the next line");
+    assert.strictEqual(put(a + "\n\n", b, ""), two, "with a blank line there already");
+    assert.strictEqual(put(a, "\n\n" + b, ""), two, "with blank lines of its own");
+    assert.strictEqual(put("", a, b), two, "in front");
+    assert.strictEqual(put(a + "\n", b, "\n" + a), two + "\n\n" + a, "on the blank line between two");
+    assert.strictEqual(put(a + "\n　", b, ""), a + "\n　\n" + b, "on a line of spaces");
+    assert.notStrictEqual(pieces(a + b), pieces(two), "without it they would be one");
+  }
+});
+
+test("gaps: the rest of the same NPC, or no NPC at all, is left as it is", () => {
+  for (const npc of NPCS) {
+    assert.ok(!P.parseMemo(npc).warnings.some(w => /回出てきます/.test(w)), "one NPC does not look like several");
+    const lines = npc.split("\n");
+    for (let i = 1; i < lines.length; i++) {
+      const top = lines.slice(0, i).join("\n"), rest = lines.slice(i).join("\n");
+      for (const end of ["", "\n"]) assert.deepStrictEqual(P.gaps(top + end, rest, ""), { front: "", back: "" }, lines[i]);
+      assert.deepStrictEqual(P.gaps("", top, "\n" + rest), { front: "", back: "" }, lines[i]);
+    }
+  }
+  const [a, b] = NPCS, none = { front: "", back: "" };
+  assert.deepStrictEqual(P.gaps(a, "技能\n聞き耳 55 回避 30", ""), none);       // no name
+  assert.deepStrictEqual(P.gaps(a, "探索の技能\n聞き耳 55 隠れる 30", ""), none); // a heading nobody knows, but nothing given twice
+  assert.deepStrictEqual(P.gaps("黒い影 ×3\n", b, ""), none);                       // only the name so far
+  assert.deepStrictEqual(P.gaps(a.slice(0, 9), b, a.slice(9)), none);               // inside a line
+  assert.deepStrictEqual(P.gaps(a, " \n", b), none);
+  assert.deepStrictEqual(P.gaps("", b, ""), none);
 });
 
 test("the examples are read without a warning, in every language", () => {

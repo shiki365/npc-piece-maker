@@ -19,8 +19,10 @@ const errors = [], reports = [];
 function fakeClipboard(how) {
   window.__clip = null;
   navigator.clipboard.writeText = async text => { if (how !== "api") throw new Error("refused"); window.__clip = text; };
-  document.execCommand = command => {
+  window.__exec = document.execCommand.bind(document);
+  document.execCommand = (command, ui, value) => {
     const box = document.activeElement;
+    if (command === "insertText") return how !== "none" && window.__exec(command, ui, value); // the browser's own typing
     if (how !== "old" || command !== "copy" || !box || !("value" in box)) return false;
     window.__clip = box.value.slice(box.selectionStart, box.selectionEnd);
     return true;
@@ -65,6 +67,17 @@ async function open(title, opts, how, query, stored) {
       box.setRangeText(v, box.selectionStart, box.selectionEnd, "end");
       box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
     }, value),
+    // a real one, with Ctrl+V. at: where the caret is put before it, or [from, to]. Only for one part: all of them share the
+    // clipboard, which headless Edge has for itself.
+    ctrlV: async (sel, value, at) => {
+      await page.$eval(sel, (box, [v, at]) => {
+        document.addEventListener("copy", ev => { ev.clipboardData.setData("text/plain", v); ev.preventDefault(); ev.stopImmediatePropagation(); }, { once: true, capture: true });
+        window.__exec("copy");
+        box.focus();
+        if (at != null) box.setSelectionRange(...[].concat(at, at).slice(0, 2));
+      }, [value, at]);
+      await page.keyboard.press("Control+v");
+    },
     close: () => ctx.close(),
   };
 }
@@ -156,6 +169,65 @@ const parts = {
     const row = (await clip()).data;
     same("columns can be chosen again", [row.status, row.params, row.initiative], [[{ label: "HP", value: 9, max: 9 }, { label: "気力", value: 3, max: 3 }], [{ label: "DEX", value: "14" }], 14]);
     await close();
+  },
+
+  // NPCs copied from a scenario one after another, without a thought for blank lines
+  async pasting() {
+    const A = "古書店の店主\nHP 12 DEX 8\n目星 60", B = "【館の番犬】\nHP：9　DEX：14\n〈噛みつく〉55％（ダメージ1D6）", C = "黒い影 ×3\nHP 20 DEX 16", D = "踊り子\nHP 9";
+    const { page, ok, same, names, text, chosen, type, ctrlV, close } = await open("NPCs pasted one after another");
+    const box = () => page.inputValue("#memo"), said = async () => /間に空行を入れました/.test(await text("#status")), end = [1e6, 1e6];
+    await ctrlV("#memo", A);
+    same("the first one", [await box(), await names(), await said()], [A, ["古書店の店主"], false]);
+    await ctrlV("#memo", B.replace(/\n/g, "\r\n"), end);
+    same("the second one right behind it: a blank line comes between", [await box(), await names(), await chosen()], [A + "\n\n" + B, ["古書店の店主", "館の番犬"], "館の番犬"]);
+    ok("and the page says so", await said(), await text("#status"));
+    await page.keyboard.press("Control+z");
+    same("Ctrl+Z in the box takes the paste back", [(await box()).trimEnd(), await names()], [A, ["古書店の店主"]]);
+    await page.keyboard.press("Control+z");
+    same("once more: the blank line too", await box(), A);
+    await page.keyboard.press("Control+y");
+    await page.keyboard.press("Control+y");
+    same("Ctrl+Y brings both again", [await box(), await names()], [A + "\n\n" + B, ["古書店の店主", "館の番犬"]]);
+    await page.focus("#memo");
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Enter");
+    await ctrlV("#memo", C + "\n\n" + D);
+    same("on the next line, two at once: one blank line, and the first of the two is shown", [await box(), await names(), await chosen()],
+      [[A, B, C, D].join("\n\n"), ["古書店の店主", "館の番犬", "黒い影A", "黒い影B", "黒い影C", "踊り子"], "黒い影A"]);
+    await page.waitForFunction(memo => JSON.parse(localStorage.getItem("ccf-npc-piece-maker.state") || "{}").memo === memo, await box());
+    await page.click("#undo");
+    ok("↶ 戻す knows it as a step", !/踊り子/.test(await box()), await box());
+
+    await type("#memo", A);
+    await ctrlV("#memo", B, end);
+    const spoke = await said(), more = "\n技能\n聞き耳 75 隠れる 30";
+    await ctrlV("#memo", more, end);
+    same("the rest of the same NPC goes on with it, and the page speaks of a blank line no more", [spoke, await box(), await names(), await said()], [true, A + "\n\n" + B + more, ["古書店の店主", "館の番犬"], false]);
+    await type("#memo", A);
+    await ctrlV("#memo", B, 0);
+    same("in front of another: the blank line comes behind", [await box(), await names(), await chosen(), await page.$eval("#memo", m => m.selectionStart)], [B + "\n\n" + A, ["館の番犬", "古書店の店主"], "館の番犬", B.length]);
+    await ctrlV("#memo", C, B.length + 1);
+    same("on the blank line between two: one on each side", [await box(), await chosen()], [[B, C, A].join("\n\n"), "黒い影A"]);
+    await ctrlV("#memo", D, [B.length + 2, B.length + 2 + C.length]);
+    same("over one that was marked: nothing to add", await box(), [B, D, A].join("\n\n"));
+    await ctrlV("#memo", C, [B.length, B.length + 2 + D.length]);
+    same("over one that was marked with the blank line: it comes again", await box(), [B, C, A].join("\n\n"));
+    await type("#memo", A);
+    await ctrlV("#memo", B, A.length - 1);
+    same("inside a line: put in as it is", await box(), A.slice(0, -1) + B + A.slice(-1));
+
+    await type("#memo", A);
+    await page.$eval("#editor", d => { d.open = true; });
+    await page.fill("#editorBody input", "店主");
+    await ctrlV("#memo", B, end);
+    same("the box is locked during hand edits, for a paste too", [await box(), await names()], [A, ["店主"]]);
+    await close();
+
+    const old = await open("NPCs pasted where a page cannot type", {}, "none");
+    await old.ctrlV("#memo", A);
+    await old.ctrlV("#memo", B, end);
+    old.same("the blank line comes all the same", [await old.page.inputValue("#memo"), await old.names(), await old.chosen()], [A + "\n\n" + B, ["古書店の店主", "館の番犬"], "館の番犬"]);
+    await old.close();
   },
 
   async editing() {

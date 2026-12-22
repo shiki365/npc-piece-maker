@@ -65,6 +65,8 @@
     el.classList.toggle("error", !!isError);
   }
 
+  const sayHowToPaste = () => status(t("コピーしたら、ココフォリアの盤面をクリックして {key} で貼ります。", { key: PASTE_KEY }));
+
   // ---------------------------------------------------------------- state
 
   const str = v => String(v == null ? "" : v);
@@ -825,9 +827,26 @@
 
   function wireMemo() {
     const memo = $("#memo");
-    let pastedAt = null;
-    memo.addEventListener("paste", () => { pastedAt = memo.selectionStart; });
+    let pastedAt = null, spacing = false;
+    memo.addEventListener("paste", ev => {
+      pastedAt = memo.selectionStart;
+      if (memo.readOnly || !ev.clipboardData) return;
+      const before = memo.value.slice(0, pastedAt), after = memo.value.slice(memo.selectionEnd);
+      const { front, back } = P.gaps(before, ev.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"), after);
+      if (!front && !back) { sayHowToPaste(); return; }
+      // Right next to another NPC: a blank line comes between them. Only the line breaks are put in here, and the browser
+      // pastes at the caret as always. They go in as if typed, or its own undo (Ctrl+Z in the box) would end here.
+      const spaced = before + front + back + after;
+      spacing = true;
+      try { document.execCommand("insertText", false, front + back); } catch (err) { /* not allowed */ }
+      if (memo.value !== spaced) memo.value = spaced;
+      spacing = false;
+      pastedAt += front.length;
+      memo.setSelectionRange(pastedAt, pastedAt);
+      status(t("別の NPC として読めるように、間に空行を入れました。同じ NPC の続きだったときは、その空行を消してください。"));
+    });
     memo.addEventListener("input", ev => {
+      if (spacing) return;
       state.memo = memo.value;
       let at = memo.selectionStart;
       if (ev.inputType === "insertFromPaste" && pastedAt != null) {
@@ -858,7 +877,7 @@
       $("#table").placeholder = t("名前\tHP\tMP\tDEX\tチャットパレット\n古書店の店主\t12\t13\t8\tCCB<=60 【目星】\n館の番犬\t9\t7\t14\tCCB<=55 【噛みつく】");
       $("#optCommon").placeholder = t("1d100 【ダイス】\n:HP-1");
     });
-    status(t("コピーしたら、ココフォリアの盤面をクリックして {key} で貼ります。", { key: PASTE_KEY }));
+    sayHowToPaste();
     syncInputs();
     wireTabs();
     wireMemo();

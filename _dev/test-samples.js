@@ -3,6 +3,8 @@
 // compares what was read with _dev/samples/expected.json. --update writes the current result as
 // the new expectation; look at the diff before trusting it. The samples are copyrighted text, so
 // the folder stays out of git (see .gitignore).
+// Then every NPC is pasted right behind every other one, and every NPC in two halves (see gaps() in parse.v1.js).
+// Two copied at once without a blank line stay joined; mostly, the page can say so.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -51,4 +53,17 @@ for (const f of Object.keys(result)) {
   if (JSON.stringify(got.warnings) !== JSON.stringify(want.warnings)) { failed++; console.log(`NG ${f} warnings\n  want ${JSON.stringify(want.warnings)}\n  got  ${JSON.stringify(got.warnings)}`); }
 }
 console.log(failed ? `${failed} differences in ${total} NPCs` : `${total} NPCs read as expected`);
+
+const blocks = Object.keys(result).flatMap(f => fs.readFileSync(path.join(dir, f), "utf8").replace(/\r\n?/g, "\n").split(/\n\s*\n/)).map(b => b.trim()).filter(Boolean);
+const apart = (before, pasted) => P.gaps(before, pasted, "").front !== "";
+let pairs = 0, joined = 0, halves = 0, cut = 0, noticed = 0;
+blocks.forEach((a, i) => blocks.forEach((b, k) => { if (i !== k) { pairs++; if (P.parseMemo(a + "\n" + b).warnings.some(w => /回出てきます/.test(w))) noticed++; if (!apart(a, b)) { joined++; console.log(`NG read as one: ${a.split("\n")[0]} + ${b.split("\n")[0]}`); } } }));
+for (const b of blocks) {
+  const lines = b.split("\n");
+  for (let i = 1; i < lines.length; i++) { halves++; if (apart(lines.slice(0, i).join("\n"), lines.slice(i).join("\n"))) { cut++; console.log(`NG cut in two: ${lines[0]} at "${lines[i]}"`); } }
+}
+console.log(`pasted one after another: ${pairs - joined} of ${pairs} pairs kept apart, ${halves - cut} of ${halves} halves kept together`);
+const single = blocks.filter(b => P.parseMemo(b).warnings.some(w => /回出てきます/.test(w))).length;
+console.log(`copied at once: noticed in ${noticed} of ${pairs} pairs, by mistake in ${single} of ${blocks.length} single NPCs`);
+failed += joined + cut + single + (noticed < pairs * 0.85 ? 1 : 0);
 process.exit(failed ? 1 : 0);
