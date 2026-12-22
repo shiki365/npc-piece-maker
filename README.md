@@ -51,6 +51,7 @@
 | --- | --- |
 | `index.html` | 画面、CSS、使い方の説明 |
 | `favicon.svg` | ブラウザのタブに出るアイコン |
+| `ogp.png` | SNS で共有したときの画像（置き場サイトの `_dev/design/ogp/make-ogp.js npc-piece-maker` で、実際の画面を撮って作る） |
 | `i18n.v1.js` / `theme.v1.js` | 言語と明るさの切り替え（全ツール共通の同じファイル。元はツール置き場のリポジトリ） |
 | `lang.en.v1.js` / `lang.ko.v1.js` | 英語・韓国語の辞書（日本語の文がキー）。漏れは置き場サイトの `_dev/i18n-check.js` で確かめる |
 | `words.v1.js` | 読み取りが探す言葉（耐久力・技能名・見出しの言葉など）。貼られる文章の言葉なので、どの言語でも日本語のまま（`i18n:off`） … `window.NpcWords` |
