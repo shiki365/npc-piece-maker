@@ -2,7 +2,7 @@
 
 シナリオの NPC のデータをそのまま貼るか、数行のメモで打つと、ココフォリアの駒になるツール。ステータス・パラメータ・チャットパレットまで入った駒をコピーして、ココフォリアの盤面で Ctrl+V を押すと出てくる。
 
-**公開予定: https://shiki365.github.io/npc-piece-maker/**（まだ公開していない）
+**公開サイト: https://shiki365.github.io/npc-piece-maker/**
 
 手元で使う場合も、`index.html` をブラウザで開けば動く（サーバー不要・インストール不要・外部の読み込みなし）。
 
@@ -69,7 +69,7 @@ JS を直したら、`index.html` の `?v=` とフッターの版を上げる。
 
 ## 仕組み
 
-公式の [Clipboard API](https://docs.ccfolia.com/developer-api/clipboard-api)（v1.19.0 からのベータ版。2026-12-22 に読んだ。そのときのココフォリアは 1.38）。盤面に JSON の文字列を貼ると、駒が 1 体できる。
+公式の [Clipboard API](https://docs.ccfolia.com/developer-api/clipboard-api)（v1.19.0 からのベータ版。2026-12-22 に読んだ。そのときのココフォリアは 1.38）。盤面に JSON の文字列を貼ると、駒が 1 体できる。2026-12-23 に、本物のルームに貼って確かめた（名前・ステータス・パラメータ・チャットパレットが入る、画像の無い差分も名前が残る、ステータスの非公開が効く）。
 
 ```
 { "kind": "character", "data": {
