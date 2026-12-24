@@ -93,7 +93,7 @@ const parts = {
     same("what is copied", await clip(), { kind: "character", data: { name: "古書店の店主", initiative: 8, memo: "58 歳。片目が悪い",
       status: [{ label: "HP", value: 12, max: 12 }, { label: "MP", value: 13, max: 13 }, { label: "SAN", value: 60, max: 99 }],
       params: [{ label: "STR", value: "9" }, { label: "DEX", value: "8" }, { label: "DB", value: "+0" }],
-      commands: "CCB<=60 【目星】\nCCB<=75 【図書館】\nCCB<=50 【こぶし】\n1d3 【こぶしダメージ】" } });
+      commands: "CCB<=60 【目星】\nCCB<=75 【図書館】\nCCB<=50 【こぶし】\n1d3 【こぶしダメージ】\nいらっしゃい。ゆっくり見ていって" } });
     same("the choice moves on to the next piece", [await chosen(), await text("#copyPiece")], ["館の番犬", "「館の番犬」をコピー"]);
     ok("the message says where to paste and what is next", /「古書店の店主」をコピーしました.*Ctrl\+V.*次は「館の番犬」/.test(await text("#status")), await text("#status"));
     for (const name of FIVE.slice(1)) {
@@ -260,6 +260,10 @@ const parts = {
     await page.click("#confirmChars");
     same("confirmed with the edits", [(await names()).length, await page.isVisible("#editedNote")], [6, false]);
     await paste("#memo", "踊り子\nHP 1/1 a 1/1 b 1/1 c 1/1 d 1/1 e 1/1 f 1/1 g 1/1 h 1/1");
+    await page.click("#addChar");
+    await page.keyboard.type("踊り子");
+    ok("the same name twice is pointed out, as it is since CCFOLIA v1.34", /同じ名前の駒があります.*見分けがつきません.*踊り子/.test(await text("#notices")), await text("#notices"));
+    await page.click("#undo");
     ok("more than 8 statuses are pointed out", /8 個より多い.*踊り子/.test(await text("#notices")), await text("#notices"));
 
     await page.click("#tab-piece");
@@ -269,6 +273,18 @@ const parts = {
     await page.click("#chars tr:nth-child(1) td.copy button");
     const d = (await clip()).data;
     same("settings for all reach a confirmed piece", [d.secret, d.width, d.height, d.commands, "hideStatus" in d], [true, 6, 6, ":HP-1", false]);
+    // lines used often: one press adds one, never twice
+    await page.click("#commonAdd");
+    await page.click("#commonAdd");
+    ok("the same line is not added twice", /もう共通のチャットパレットに入っています/.test(await text("#status")), await text("#status"));
+    await page.selectOption("#commonLine", ":HP=max");
+    await page.click("#commonAdd");
+    same("lines used often are added under what was typed", await page.inputValue("#optCommon"), ":HP-1\n:HP-\n:HP=max");
+    await page.click("#chars tr:nth-child(1) td.copy button");
+    same("and reach the copied piece", (await clip()).data.commands, ":HP-1\n:HP-\n:HP=max");
+    await page.focus("#commonAdd");
+    await page.keyboard.press("Control+z");
+    same("Ctrl+Z takes the last one back", await page.inputValue("#optCommon"), ":HP-1\n:HP-");
     await page.click("#chars tr:nth-child(2) td.title");
     await page.uncheck("#editorBody .check:nth-of-type(1) input");
     await page.click("#chars tr:nth-child(2) td.copy button");

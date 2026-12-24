@@ -354,7 +354,7 @@
     const names = new Map();
     for (const c of chars) if (c.name) names.set(c.name, (names.get(c.name) || 0) + 1);
     const same = [...names].filter(([, n]) => n > 1).map(([name]) => name);
-    if (same.length) list.push(t("同じ名前の駒があります。ココフォリアで発言するキャラクターを選ぶとき、片方しか選べません: {list}", { list: listText(same, 6) }));
+    if (same.length) list.push(t("同じ名前の駒があります。発言するキャラクターを選ぶときや、チャットに出る名前だけでは、見分けがつきません: {list}", { list: listText(same, 6) }));
     const many = chars.filter(c => c.status.length > BOARD_STATUSES).map(nameOf);
     if (many.length) list.push(t("ステータスが {max} 個より多い駒があります。ココフォリアの盤面の一覧に出るのは {max} 個までです: {list}", { max: BOARD_STATUSES, list: listText(many, 6) }));
     fillNotice($("#notices"), list);
@@ -920,6 +920,14 @@
       update();
     });
     $("#optCommon").addEventListener("input", ev => { state.opts.commonCommands = ev.target.value; update({ typing: true, keepEditor: true }); });
+    $("#commonAdd").addEventListener("click", () => {
+      const line = $("#commonLine").value, now = state.opts.commonCommands;
+      if (now.split("\n").some(s => s.trim() === line)) { status(t("「{line}」は、もう共通のチャットパレットに入っています。", { line })); return; }
+      state.opts.commonCommands = now.trim() ? now.replace(/\n*$/, "\n") + line : line;
+      $("#optCommon").value = state.opts.commonCommands;
+      update();
+      status(t("共通のチャットパレットに「{line}」を足しました。", { line }));
+    });
     for (const [id, key] of [["#optRoll", "roll"], ["#optSuffix", "suffix"]]) $(id).addEventListener("change", ev => { state.opts[key] = ev.target.value; update(); });
     for (const [id, key] of [["#optSecret", "secret"], ["#optHide", "hideStatus"], ["#optSecretRoll", "secretRoll"], ["#optProse", "proseToMemo"]]) {
       $(id).addEventListener("change", ev => { state.opts[key] = ev.target.checked; update(); });

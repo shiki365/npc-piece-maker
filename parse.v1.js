@@ -198,7 +198,7 @@
   //   HP 20  DEX 80  SAN 55/99     <- label + number: a status (HP, MP, SAN or n/m), a parameter
   //   かぎ爪 70 1d6+1d4 / 回避 40     (abilities) or a skill, which becomes a line of the palette
   //   メモ: 路地裏に出る             <- メモ / 差分 / URL lines; a line that is already a command
-  //                                   goes to the palette as it is
+  //   台詞: いらっしゃい                goes to the palette as it is, and so does what the NPC says
   // Blocks are separated by empty lines.
   //
   // The same reader takes NPC data copied from scenarios, where every writer has a style and PDF
@@ -232,6 +232,7 @@
     [/^(?:呪文|習得呪文|特殊能力|能力|特技|備考|特徴|補足|解説|注意|行動|設定)$/, "text"],
     [/^(?:メモ|memo|キャラクターメモ)$/i, "memo"],
     [/^(?:.*チャパレ|.*チャットパレット|コマンド|パレット)$/, "palette"],
+    [/^(?:台詞|セリフ|せりふ|台詞例|セリフ例|speech|대사)$/i, "speech"],
   ];
   const sectionKind = word => { for (const [re, kind] of SECTION_WORDS) if (re.test(word)) return kind; return null; };
   const MARKS = /^[■□◆◇●○▼▽★☆◎§・\s]+/;
@@ -420,6 +421,9 @@
     return 6;
   }
 
+  // 「いらっしゃい」「また来たのかい」: each of them is a line of its own
+  const speeches = text => /^(?:「[^「」]*」\s*){2,}$/.test(text) ? text.match(/「[^「」]*」/g) : [text];
+
   const normDb = v => { const t = String(v).trim(); return /^[+\-]/.test(t) ? t : t === "0" ? "+0" : "+" + t; };
 
   function readBlock(rows, o, labelsOut, hints) {
@@ -428,7 +432,7 @@
       line: rows[0].line, name: "", memo: "", initiative: null, externalUrl: "", commands: "", color: "", size: null,
       secret: null, invisible: null, hideStatus: null, status: [], params: [], faces: [], source: [],
     };
-    const skills = [], explicit = [], memo = [], prose = [];
+    const skills = [], explicit = [], speech = [], memo = [], prose = [];
     const weaponDamage = new Map();
     const times = new Map(); // how often HP, STR ... are given: more than once when several NPCs are joined
     let count = 1, section = "stats", weapon = "", lastSkill = null;
@@ -454,14 +458,17 @@
         }
         hints.push(tr("{line} 行目からの NPC に名前がありません。最初の行に名前を書いてください。", { line: l.line }));
       }
-      // メモ: / 差分: / URL: / パレット: (立ち絵: is passed over: images cannot be pasted)
-      const tagged = /^(メモ|memo|立ち絵|画像|差分|faces?|url|参照url|パレット|チャットパレット|コマンド)\s*:\s*(.+)$/i.exec(nfkc);
+      // メモ: / 差分: / URL: / パレット: / 台詞: (立ち絵: is passed over: images cannot be pasted)
+      const tagged = /^(メモ|memo|立ち絵|画像|差分|faces?|url|参照url|パレット|チャットパレット|コマンド|台詞|セリフ|せりふ|speech|대사)\s*:\s*(.+)$/i.exec(nfkc);
       if (tagged) {
-        const k = key(tagged[1]), v = tagged[2].trim();
+        const k = key(tagged[1]);
+        // what is said goes to the chat as it was written (！ stays ！)
+        const v = W.tags.speech.includes(k) ? l.text.replace(/^[^:：]*[:：]\s*/, "").trim() : tagged[2].trim();
         if (W.tags.image.includes(k)) { source(l, "skip"); return; }
         if (W.tags.memo.includes(k)) memo.push(v);
         else if (W.tags.face.includes(k)) c.faces.push(...splitFaces(v));
         else if (W.tags.url.includes(k)) c.externalUrl = v;
+        else if (W.tags.speech.includes(k)) speech.push(...speeches(v));
         else explicit.push(v);
         source(l, "read", [`${tagged[1]}: ${v}`]);
         return;
@@ -476,6 +483,12 @@
         text = sec.rest;
       }
       if (section === "memo") { memo.push(text); source(l, "read", [tr("メモ")]); return; }
+      if (section === "speech") {
+        const said = speeches(sec ? text : l.text);
+        speech.push(...said);
+        source(l, "read", said.map(t => tr("パレット: {command}", { command: t })));
+        return;
+      }
       if (section === "text" || /^[#※]/.test(text)) { prose.push(text); source(l, "skip"); return; }
       // commands written in the scenario: CCB<=45 しっぽ / sCCB<=40 【キック】 sCCB<=35 【回避】 1d6 【…】
       const damageLine = DICE_START.test(text) && /ダメージ|威力/.test(text) && lastSkill && !lastSkill.damage && !/【/.test(text);
@@ -580,7 +593,7 @@
       if (s.damage) palette.push(`${dmg(s.damage)} ${LB}${damageLabel(s.label, s.note)}${RB}`);
       for (const a of s.alts || []) palette.push(`${dmg(a.damage)} ${LB}${damageLabel(s.label, a.note)}${RB}`);
     }
-    c.commands = palette.concat(explicit).join("\n");
+    c.commands = palette.concat(explicit, speech).join("\n");
     c.memo = memo.concat(o.proseToMemo ? prose : []).join("\n");
     c.count = count;
 
@@ -589,7 +602,7 @@
     if (missed.length) hints.push(tr("{who}: {lines} 行目に読めなかった数字があります。「ラベル 数字」（例: 目星 60）の形にすると読めます。", { who, lines: missed.slice(0, 4).join(", ") }));
     const [again, n] = [...times].reduce((most, x) => x[1] > most[1] ? x : most, ["", 1]);
     if (n > 1) hints.push(tr("{who}: {label} が {n} 回出てきます。何体ぶんかがつながっているときは、NPC の間に空行を入れてください。", { who, label: again, n }));
-    if (!c.status.length && !c.params.length && !skills.length && !explicit.length && c.source.length > 1) hints.push(tr("{who}: 数値を読み取れませんでした。", { who }));
+    if (!c.status.length && !c.params.length && !skills.length && !explicit.length && !speech.length && c.source.length > 1) hints.push(tr("{who}: 数値を読み取れませんでした。", { who }));
     return c;
   }
 

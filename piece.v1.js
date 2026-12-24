@@ -2,7 +2,7 @@
  * piece.v1.js - a character of the list -> what is pasted into CCFOLIA (no UI)
  *
  * CCFOLIA's official Clipboard API (beta, since v1.19.0): a JSON string pasted on the board makes one piece.
- *   https://docs.ccfolia.com/developer-api/clipboard-api   (read 2026-12-22, when CCFOLIA was 1.38)
+ *   https://docs.ccfolia.com/developer-api/clipboard-api   (read 2026-12-24, when CCFOLIA was 1.38)
  *   { "kind": "character", "data": Partial<Character> }
  *
  * Only fields of that page are written, and only the ones that say something: the rest is left to CCFOLIA's

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <script src="i18n.v1.js"></script>
-<script src="lang.en.v1.js?v=2"></script>
-<script src="lang.ko.v1.js?v=2"></script>
+<script src="lang.en.v1.js?v=3"></script>
+<script src="lang.ko.v1.js?v=3"></script>
 <script src="theme.v1.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NPC駒メーカー | ココフォリア</title>
@@ -264,6 +264,7 @@
   textarea#memo { min-height: 290px; }
   textarea#table { min-height: 200px; white-space: pre; overflow: auto; tab-size: 12; }
   textarea#optCommon { min-height: 80px; resize: vertical; line-height: 1.6; }
+  .with-button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
   textarea#pasteJson { min-height: 70px; resize: vertical; margin-top: 8px; font-family: var(--mono); font-size: 12px; }
   textarea[readonly] { opacity: .55; cursor: not-allowed; }
   .input-btns { margin-top: 8px; align-items: center; }
@@ -477,6 +478,7 @@
               <li data-i18n><code>STR 50</code> <code>DEX 80</code> <code>装甲 2</code> <code>DB +1d4</code> … 能力値などは<b>パラメータ</b>（DEX はイニシアチブにも入ります）</li>
               <li data-i18n><code>回避 40</code> <code>かぎ爪 70 1d6+1d4</code> … そのほかは技能として<b>チャットパレット</b>に（<code>CCB&lt;=70 【かぎ爪】</code> と、ダメージの行）</li>
               <li data-i18n><code>メモ: …</code> の行は<b>キャラクターメモ</b>に。<code>CCB&lt;=50 【幸運】</code> のようなコマンドの行は、そのままチャットパレットに。<code>差分: 通常 怒り</code> と書くと、立ち絵の差分の名前だけ先に入ります</li>
+              <li data-i18n><code>台詞: いらっしゃい</code> の行は、<b>チャットパレット</b>の最後に入ります。発言の途中で改行したい所には <code>\n</code> と書きます</li>
             </ul>
           </div>
         </details>
@@ -512,7 +514,16 @@
           <input type="number" id="optSize" min="1" max="100" step="1" placeholder="空なら、ココフォリアの標準"></div>
         <div class="row wide"><label for="optCommon">共通のチャットパレット</label>
           <textarea id="optCommon" spellcheck="false"></textarea></div>
+        <div class="row"><label for="commonLine">よく使う行</label><span class="with-button">
+          <select id="commonLine">
+            <option value=":HP-">ダメージを受ける（:HP-）</option>
+            <option value=":HP=max">HP を全回復する（:HP=max）</option>
+            <option value=":MP-">MP を使う（:MP-）</option>
+            <option value="s1d100">1D100 をシークレットで（s1d100）</option>
+          </select>
+          <button type="button" class="small" id="commonAdd">足す</button></span></div>
         <p class="desc" data-i18n>共通のチャットパレットは、どの駒でも最後に足します。<code>{DEX}</code> と書くと、その駒の DEX の値に置き換わります。<code>:HP-1</code> と書くと、その駒の HP が 1 減ります。</p>
+        <p class="desc" data-i18n><code>:HP-</code> を足しておくと、セッション中に<b>駒を右クリック →「チャットパレット」</b>から選んで、続けて数を打って送るだけで、その駒の HP を減らせます。</p>
       </fieldset>
       <p class="desc">1 体だけ変えたいときは、一覧で駒を選んで「この駒を手直しする」から（表なら「非公開」「駒サイズ」の列でも）。</p>
     </section>
@@ -599,16 +610,21 @@
           <li>このページに戻ると、ボタンが次の駒に変わっています。1 回のコピーで貼れるのは 1 体なので、駒の数だけ繰り返します</li>
           <li data-i18n>立ち絵は、貼ったあとに入れます。駒をダブルクリックして編集画面を開き、左上のアイコンから画像を選びます（JPG・PNG・GIF・APNG。何枚かまとめてドロップできます）</li>
         </ol>
+        <h2>セッション中の使いかた</h2>
+        <ul>
+          <li data-i18n>駒を右クリック →「チャットパレット」に、その駒の判定と台詞が並びます。<b>クリックすると発言欄に入り、ダブルクリックならそのまま送ります</b>。発言するキャラクターも、その駒に替わります</li>
+          <li data-i18n>ダメージは、<code>:HP-</code> をクリックして、続けて数を打って送ります（「駒の設定」の「よく使う行」で、どの駒にも足せます）</li>
+        </ul>
         <h2>知っておいてほしいこと</h2>
         <ul>
           <li>チャットの欄にカーソルがあるまま Ctrl+V を押すと、チャットに文字が入ってしまいます。消してから、盤面をクリックして貼り直してください</li>
           <li data-i18n>貼った駒は、すぐ盤面に出ます。<b>PL に見せたくない NPC は、セッションの前に貼って「しまう」</b>で片付けておくと、マイキャラクター一覧から出せます</li>
           <li>画像は、貼り付けでは入れられません（ココフォリアの決まりです）</li>
           <li>キャラクターメモは、駒にマウスを合わせると表示されます。PL に見せたくないことは書かないでください</li>
-          <li>同じ名前の駒が 2 体いると、ココフォリアで発言するキャラクターを選ぶとき、片方しか選べません。「×3」で増やした駒には A・B・C が付きます</li>
+          <li>同じ名前の駒が 2 体いると、発言するキャラクターを選ぶときや、チャットに出る名前だけでは、見分けがつきません。「×3」で増やした駒には A・B・C が付きます</li>
           <li>入力した内容は、このブラウザの中にだけ保存されます（ブラウザのサイトデータを消すと消えます）。残しておきたい NPC は「プロジェクトを保存」でファイルにしてください</li>
           <li>シナリオから写した NPC のデータは、自分の卓で使う範囲で。駒のデータを人に配るときは、そのシナリオの作者の決まりを確かめてください</li>
-          <li class="warn" data-i18n>ココフォリアの非公式のツールです。公式に公開されている貼り付けの形（<a href="https://docs.ccfolia.com/developer-api/clipboard-api">Clipboard API</a>、ベータ版）で作っています。仕様が変わると、貼れなくなることがあります（2026-12-22 に公式の説明を確認）</li>
+          <li class="warn" data-i18n>ココフォリアの非公式のツールです。公式に公開されている貼り付けの形（<a href="https://docs.ccfolia.com/developer-api/clipboard-api">Clipboard API</a>、ベータ版）で作っています。仕様が変わると、貼れなくなることがあります（2026-12-24 に公式の説明を確認）</li>
         </ul>
       </div>
     </section>
@@ -621,13 +637,13 @@
   ブラウザだけで動く無料ツールです。作った駒は、自分のルームで自由に使えます。<br>
   <span data-i18n>いずれのサービスとも関係のない<strong>非公式</strong>のツールです。</span><br>
   <a href="https://shiki365.github.io/">ほかのツールも見る（shiki365 のツール置き場）</a> ・ <a href="https://shiki365.github.io/#contact">不具合の報告・感想</a> ・ <a href="https://marshmallow-qa.com/jisg2c3imbza76d">ほしいツールの要望（マシュマロ）</a> ・ <a href="https://sabunomisogi.booth.pm/items/8891048">開発を応援する（BOOTH）</a><br>
-  <span>v1.1</span> ・ <span>最終更新</span> 2026-12-23
+  <span>v1.2</span> ・ <span>最終更新</span> 2026-12-24
 </footer>
 
-<script src="words.v1.js?v=1"></script>
-<script src="samples.v1.js?v=1"></script>
-<script src="parse.v1.js?v=2"></script>
-<script src="piece.v1.js?v=1"></script>
-<script src="app.v1.js?v=2"></script>
+<script src="words.v1.js?v=2"></script>
+<script src="samples.v1.js?v=2"></script>
+<script src="parse.v1.js?v=3"></script>
+<script src="piece.v1.js?v=2"></script>
+<script src="app.v1.js?v=3"></script>
 </body>
 </html>

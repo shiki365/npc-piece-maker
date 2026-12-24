@@ -14,7 +14,7 @@
       name: ["名前", "name", "キャラクター名", "キャラ名", "npc名", "駒名", "駒の名前"],
       memo: ["メモ", "memo", "キャラクターメモ", "説明", "備考"],
       initiative: ["イニシアチブ", "initiative", "イニシ", "行動値"],
-      commands: ["チャットパレット", "チャパレ", "コマンド", "commands", "palette"],
+      commands: ["チャットパレット", "チャパレ", "コマンド", "commands", "palette", "台詞", "セリフ", "대사"],
       face: ["差分", "差分の名前", "表情", "faces"],
       externalUrl: ["参照url", "url", "外部url", "キャラシ", "キャラクターシート"],
       color: ["色", "発言色", "color"],
@@ -48,8 +48,9 @@
       "水泳 製作 操縦 跳躍 電気修理 ナビゲート 変装 言いくるめ 信用 説得 値切り 母国語 医学 オカルト 化学 クトゥルフ神話 芸術 経理 考古学 " +
       "コンピューター 心理学 人類学 生物学 地質学 電子工学 天文学 博物学 物理学 法律 薬学 歴史 近接戦闘 射撃 手さばき 隠密 魅惑 威圧 鑑定 " +
       "自然 サバイバル 機械工学 言語 他の言語 読唇術 動物使い 潜水 爆破 催眠術 砲術 日本語 英語").split(" "),
-    // メモ: / 差分: / URL: lines of the memo (立ち絵: lines are passed over)
-    tags: { memo: ["メモ", "memo"], face: ["差分", "face", "faces"], image: ["立ち絵", "画像"], url: ["url", "参照url"] },
+    // メモ: / 差分: / URL: / 台詞: lines of the memo (立ち絵: lines are passed over)
+    tags: { memo: ["メモ", "memo"], face: ["差分", "face", "faces"], image: ["立ち絵", "画像"], url: ["url", "参照url"],
+      speech: ["台詞", "セリフ", "せりふ", "speech", "대사"] },
     none: "なし", // 装甲なし
   };
 })(typeof window !== "undefined" ? window : globalThis);

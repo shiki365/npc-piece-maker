@@ -164,6 +164,20 @@ const NPCS = [
 ];
 const put = (before, pasted, after) => { const g = P.gaps(before, pasted, after); return before + g.front + pasted + g.back + after; };
 
+test("memo: what the NPC says goes to the end of the palette, as it was written", () => {
+  const read = text => P.parseMemo(text).chars[0];
+  const a = read("門番\nHP 12\n台詞: 止まれ！　名を名乗れ。\\nここから先は通さない\nこぶし 50 1d3\n1d100 【合言葉】\nセリフ：「何だ？」「早く行け！」");
+  assert.deepStrictEqual(a.commands.split("\n"), ["CCB<=50 【こぶし】", "1d3 【こぶしダメージ】", "1d100 【合言葉】",
+    "止まれ！　名を名乗れ。\\nここから先は通さない", "「何だ？」", "「早く行け！」"]);
+  const b = read("門番\nHP 12\n【台詞】\nようこそ！\n「何の用だ」\n技能: こぶし 50");
+  assert.deepStrictEqual(b.commands.split("\n"), ["CCB<=50 【こぶし】", "ようこそ！", "「何の用だ」"]);
+  const only = P.parseMemo("Doorman\nspeech: Halt!");
+  assert.deepStrictEqual([only.chars[0].commands, only.warnings], ["Halt!", []]);
+  // a line of speech does not hide a roll of the same name
+  assert.strictEqual(read("番犬\n噛みつく 55\n台詞: 【噛みつく】ぞ").commands, "CCB<=55 【噛みつく】\n【噛みつく】ぞ");
+  assert.strictEqual(P.parse("名前\tチャットパレット\t台詞\n門番\tCCB<=50 【こぶし】\t止まれ！").chars[0].commands, "CCB<=50 【こぶし】\n止まれ！");
+});
+
 test("gaps: an NPC pasted next to others stays one of its own", () => {
   const pieces = text => JSON.stringify(P.parseMemo(text).chars.map(c => [c.name, c.status, c.params, c.commands]));
   for (const a of NPCS) for (const b of NPCS) {
