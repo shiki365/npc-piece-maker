@@ -190,6 +190,12 @@ const parts = {
     await page.click("#sourceRows .chip:has-text('DB +1D4')");
     await page.selectOption("#sourceRows select", "ignore");
     same("without the parameter, the value itself goes in", (await text("#sheet .palette")).split("\n"), ["CCB<=50 【こぶし】", "1D3+1D4 【こぶしダメージ】"]);
+    // the choice is remembered: back to a parameter for the rest
+    await page.click("#undo");
+    await type("#memo", "番犬\n装甲なし DB +1D4\nこぶし 50%\nダメージ 1D3+DB\n蹴り 40%（1D6+DB）\nHP 9 1D8");
+    same("a damage on the next line, and one that is only in brackets", [(await text("#sheet .palette")).split("\n"), /DB\s*\+1D4/.test(await text("#sheet"))],
+      [["CCB<=50 【こぶし】", "1D3{DB} 【こぶしダメージ】", "CCB<=40 【蹴り】", "1D6{DB} 【蹴りダメージ】"], true]);
+    same("dice that were not used are pointed out", [/6 行目に読めなかった数字/.test(await text("#warnings")), await text("#sourceRows .chip.miss")], [true, "読めず: 1D8"]);
     await close();
   },
 

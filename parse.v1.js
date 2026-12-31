@@ -116,16 +116,24 @@
   // 1D3+DB is not rolled: letters are no dice. CCFOLIA puts the values of a piece into {label} before it rolls, so the
   // damage refers to the DB of the piece: 1D3{DB}. The value brings its sign. A piece without a DB gets +0.
 
+  // Half of it, however it is written: 1/2DB , 半DB , DB/2 , DBの半分 , DB(半分) -> DB/2
+  const DB_NAME = /(?:DB|ダメージ・?ボーナス|ダメボ)/.source, HALF = /(?:1\s*[\/⁄]\s*2|0\.5|半分?|ハーフ)(?!\d)/.source;
+  const HALF_DB = `(?:${HALF}\\s*${/(?:の|[*×x])?/.source}\\s*${DB_NAME}|${DB_NAME}(?:\\s*${/(?:の|[*×x])/.source}\\s*)?${HALF}|${DB_NAME}\\s*\\(\\s*${HALF}\\s*\\)|${DB_NAME}\\s*[/÷]\\s*2(?![\\dd]))`;
+  const HALVED = new RegExp(`([\\d)])\\s*\\+\\s*(?:\\(\\s*${HALF_DB}\\s*\\)|${HALF_DB})`, "gi");
+
   // What differs between writers in one shape (NFKC is done).
   // In what is rolled: 1D3 + ダメージボーナス -> 1D3+DB , {ダメボ} -> {DB}
   const joinDb = s => s
+    .replace(/DB値|\bD\.\s?B(?:\.|(?!\w))/gi, "DB")
+    .replace(HALVED, "$1+DB/2")
     .replace(/((?:\d*d\d+|\d+)(?:\s*[+\-*]\s*(?:\d*d\d+|\d+))*)\s*\+\s*(?:DB(?!\w)|ダメージ・?ボーナス|ダメボ)/gi,
       (all, roll) => /d/i.test(roll) ? roll.replace(/\s+/g, "") + "+DB" : all)
     .replace(/\{\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*\}/gi, "{DB}");
-  // Everywhere else too: 1D3{DB} -> 1D3+DB , DB(ダメージボーナス) -> DB , DB(+1D4) -> DB +1D4 , DB:−1D4 and DB ± 0 -> DB:-1D4
-  // and DB +0 , DB:- -> DB なし
+  // Everywhere else too: 1D3{DB} -> 1D3+DB , ダメージ DB+1D3 -> ダメージ 1D3+DB , DB(ダメージボーナス) -> DB , DB(+1D4) -> DB +1D4 ,
+  // DB:−1D4 and DB ± 0 -> DB:-1D4 and DB +0 , DB:- -> DB なし
   const tidyDb = s => joinDb(s)
     .replace(/([\d)])\s*\+?\s*\{DB\}/g, "$1+DB")
+    .replace(/((?:ダメージ|威力|dmg|damage|ダメ)\s*[:=]?\s*)DB\s*\+\s*(\d*d\d+(?:\s*\+\s*\d+(?!\d*d))*)/gi, "$1$2+DB")
     .replace(/(DB|ダメージ・?ボーナス|ダメボ)\s*\(\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*\)/gi, "$1")
     .replace(/(^|[^+])(DB|ダメージ・?ボーナス|ダメボ)\s*\(\s*([^()\s]*\d)\s*\)/gi, "$1$2 $3")
     .replace(/(^|[^+])(DB|ダメージ・?ボーナス|ダメボ)(\s*[:=]?\s*)([+±]\s*|[-‐-–−])(?=\d)/gi,
@@ -135,10 +143,12 @@
   // "DB なし" of the piece. Behind dice or in brackets it is about a weapon: 拳銃 1D10、DBなし
   const saysNoDb = s => /^(?:(?!\dd\d).)*?(?:DB|ボーナス|ダメボ)\s*[:=]?\s*なし/i.test(s.replace(/\([^()]*\)/g, " "));
 
-  // 1d4 -> +1d4 , ±0 -> +0 , なし -> +0 , +1d4(+1) -> +1d4 (the build)
+  // 1d4 -> +1d4 , ±0 -> +0 , なし -> +0 , +1d4(+1) and +1d4(ビルド1) -> +1d4
   function normDb(v) {
     const t = String(v).normalize("NFKC").replace(/\s+/g, "").replace(/^±/, "+").replace(/^[‐-–−]/, "-").replace(/(?:\([+\-]?|[+\-])\d+\)$/, "");
-    return /^(?:なし|無し?|none|[-―─ー]+)$/i.test(t) ? "+0" : /^[+\-]/.test(t) ? t : "+" + t;
+    if (/^(?:なし|無し?|none|[-―─ー]+)$/i.test(t)) return "+0";
+    const value = (/^[+\-]?(?:\d*d\d+|\d+)(?:[+\-](?:\d*d\d+|\d+))*/i.exec(t) || [t])[0];
+    return /^[+\-]/.test(value) ? value : "+" + value;
   }
 
   // 1D3+DB 【こぶし】 -> 1D3{DB} 【こぶし】: only what is rolled. The name stays as it was written, with a space in front.
@@ -299,7 +309,8 @@
     [/^(?:台詞|セリフ|せりふ|台詞例|セリフ例|speech|대사)$/i, "speech"],
   ];
   const sectionKind = word => { for (const [re, kind] of SECTION_WORDS) if (re.test(word)) return kind; return null; };
-  const MARKS = /^[■□◆◇●○▼▽★☆◎§・\s]+/;
+  const MARKS = /^[■□◆◇●○◯▼▽▲△★☆◎§・•▪►▶→⇒└├┗┣\s]+/;
+  const NOTHING = /^(?:なし|無し?|none)(?=$|[\s、,。.\/])[\s、,。.\/]*/i; // 呪文: なし
 
   // A section heading: 【ステータス】 / 技能: 〈回避〉40 / 武器: -> { kind, rest }
   function sectionOf(line) {
@@ -345,35 +356,80 @@
 
   const PROT = 0xE100; // a protected piece of text becomes one private character
   const NUM = /^[+\-]?\d+(?:\.\d+)?(?:\/[+\-]?\d+(?:\.\d+)?)?$/;
+  const SAN_LOSS = /(?:正気度|SAN)\s*[^\d\s:、,]*\s*:?\s*(?:\d*d)?\d+\s*\/\s*\d*d\d+(?:\s*[+\-]\s*\d+)?/i; // 正気度喪失: 0/1D6 is about who sees it
+  const RATED = /(?:^|[^\dd+\-*/.])\d+\s*%?\s*(?:\([^()]*\)\s*)*$/i; // こぶし 50%(25/10) in front of a bracket
   const DICE_START = /^[+\-]?\d*[dD]\d+/;
   const DICE = /^[+\-]?(?:\d*[dD]\d+|\d+)(?:[+\-*/](?:\d*[dD]\d+|\d+|DB|db|\{DB\}))*/;
-  const DAMAGE_WORD = /^(?:の?ダメージ|威力|dmg|ダメ)$/i;
+  const DAMAGE_WORD = /^(?:[の与]?ダメージ[はが]?|威力|dmg|damage|ダメ)(?:\([^()]*\))?$/i;
+  const DAMAGE_OF = /^(.*[^の])の?(?:ダメージ|威力)$/; // こぶしダメージ 1D3
   const DB_GLUED = /^(DB|ダメージ・?ボーナス|ダメボ)([+\-]\d.*)$/i;
-  const DAMAGE_IN = /ダメージ\s*[:：]?\s*([+\-]?\d*[dD]\d+(?:\s*[+\-]\s*(?:\d*[dD]\d+|\d+|DB))*)/i; // ダメージ: 1D10 + DB, inside other text
+  const DB_NOTE = /^\(\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*[:=]?\s*([+\-]?\d[^\s()]*)\s*\)$/i; // STR 13 SIZ 14(DB+1D4)
+  const ASIDE = /(?:なし|無し?|歳|才|点|cm|kg|m|男性?|女性?)$/i;                   // no name of an attack: 装甲なし DB+1D4
+  const LIMIT = /^(?:最大|最高|上限|初期|開始|元|max(?:imum)?)[の値]?$|.(?:後|時|中|形態|状態)$/i; // 最大 HP and 変身後 HP are not HP
+  // A damage inside other text: ダメージ: 1D10 + DB / with a DB, which nothing else has: (素手 1D3+DB) / alone in brackets: (1D3) (1D6、貫通)
+  const DICE_TEXT = /[+\-]?\d*d\d+(?:\s*[+\-*]\s*(?:\d*d\d+|\d+|DB(?:\/2)?))*/.source;
+  const DICE_EACH = `${DICE_TEXT}(?:\\s*\\/\\s*(?=\\d*d\\d)${DICE_TEXT})*`; // 4D6/2D6/1D6
+  const DAMAGE_IN = new RegExp(/(?:ダメージ|威力|dmg|damage|ダメ)[はが]?\s*[:=]?\s*/.source + `(${DICE_EACH})`, "i");
+  const DICE_DB = /([+\-]?\d*d\d+(?:\s*[+\-*]\s*(?:\d*d\d+|\d+))*\s*\+\s*DB(?:\/2)?(?:\s*[+\-*]\s*(?:\d*d\d+|\d+))*)/i;
+  const EVERY_DICE_DB = new RegExp(DICE_DB.source, "gi");
+  const DICE_ALONE = new RegExp(/^\(\s*(?!\d*d100)/.source + `(${DICE_EACH})` + /\s*(?:[、,;].*)?\)$/.source, "i");
+  const DICE_ANY = new RegExp(`(${DICE_EACH})`, "i");
+  const NO_DAMAGE = new RegExp(`${DICE_TEXT}${/\s*(?:[人体匹枚個回歳日分]|時間|ターン|ラウンド)/.source}|${/[はがをに数]\s*:?\s*\d*d\d|報酬|回復|再生|喪失|減少|正気度/.source}`, "i"); // 手下 1D6 人
+  // こぶし(50%) 1D3+DB -> こぶし 50% 1D3+DB , こぶし 1D3+DB 50% -> こぶし 50% 1D3+DB
+  const RATE_LAST = new RegExp(/(\p{L})\s*:?\s*/u.source + `(${DICE_EACH})` + /\s*[、,:/]?\s*(\d{1,3})\s*%/.source, "giu"); // (\p{L}+) would be slow in long sentences
+  const rateFirst = s => s
+    .replace(/([^\s\d%()]\)?)\s*\(\s*(\d{1,3})\s*(?:(%)\s*\)|\)(?=[\s:、,/]*(?:(?:ダメージ|威力)\s*:?\s*)?\d*d\d))/gi, (all, before, rate, percent) => `${before} ${rate}${percent || ""} `)
+    .replace(RATE_LAST, (all, last, dice, rate, at, whole) => /(?:ダメージ|威力)$/.test(whole.slice(Math.max(0, at - 3), at + 1)) ? all : `${last} ${rate}% ${dice.replace(/\s+/g, "")}`);
+  const SAYS_DAMAGE = /DB|ダメージ|威力/i; // dice that are a damage for sure
+  const damageIn = s => { const m = DAMAGE_IN.exec(s) || DICE_DB.exec(s) || DICE_ALONE.exec(s); return m ? m[1].replace(/\s+/g, "") : ""; };
+  // ダメージ 1D3+DB / 【ダメージ】1D3 / 1D3のダメージ
+  const DAMAGE_FIRST = new RegExp(`^(?:${/[〈《<【〔[「『]?与?(?:ダメージ|威力|dmg|damage|ダメ)[はが]?[〉》>】〕\]」』]?\s*[:=]?\s*[(〈《<【〔[「『]?\s*[+\-]?\d*d\d/.source}|${DICE_TEXT}${/\s*の?ダメージ/.source})`, "i");
+  const BRACKETS = /[〈《<【〔[「『〉》>】〕\]」』]/g;
+  // Whose is a damage that stands apart? Not one of HP, 回避, 目星 or 射程
+  const FIGHTING = /^(?:キック|組み付き|こぶし|パンチ|頭突き|投擲|拳銃|サブマシンガン|ショットガン|マシンガン|ライフル|近接戦闘|射撃|爆破|砲術)/;
+  const ABOUT_WORDS = /(?:(?:基本)?射程|距離|範囲|故障|装弾|耐久|攻撃回数|長さ|重さ)/.source, ABOUT = new RegExp("^" + ABOUT_WORDS); // about the weapon above
+  const hurts = label => !CANON.has(key(label)) && !ABOUT.test(label) && (!SKILLS.has(baseKey(label.split(/[\s:：]/, 1)[0])) || FIGHTING.test(label)); // 芸術：ギター
+
+  // What a label becomes when the user does not choose: { label, value, max, damage }
+  const kindOf = it => {
+    const known = CANON.get(key(it.label));
+    if (known) return known.kind;
+    if (it.value == null) return it.damage ? "skill" : "param";
+    return it.max != null || /[点値数]$/.test(it.label) ? "status" : "skill";
+  };
 
   // NFKC, then everything that differs between writers is made one shape. -> { text, prot }
   function prepare(line) {
     const prot = [];
     const keep = (text, paren) => String.fromCharCode(PROT + prot.push({ text, paren }) - 1);
-    let s = line.normalize("NFKC").replace(/±/g, "+");
+    let s = line.normalize("NFKC").replace(/±/g, "+").replace(/(d\d+(?:\s*[+\-]\s*\d+)?)\s*\/\s*(\d+\s*(?:m(?![a-z])|メートル|ヤード))/gi, "$1($2)") // 5D6/2m
+      .replace(/(d\d+(?:\s*[+\-]\s*\d+)?)\s*\/\s*(?=\d*d\d)/gi, "$1/");                       // 4D6 / 2D6 / 1D6
     // labels in brackets: 〈回避〉 《芸術:ギター》 【かみつく】 <キック> 〔呪文:深淵の息〕
-    s = s.replace(/[〈《<【〔[「『]([^〈《<【〔[「『〉》>】〕\]」』]{1,40})[〉》>】〕\]」』]/g, (all, t) => ` ${keep(t.trim(), false)} `);
-    // brackets that belong to a label: 芸術(魔術) 射撃(32口径拳銃) ; notes: (絶命時に発動する)
-    s = s.replace(/\(([^()]*[^\d\s/()%.+\-][^()]*)\)/g, all => keep(all, true));
-    s = s.replace(/※\s*\d+/g, " ");                                                        // 99%※2
+    s = s.replace(/[〈《<【〔[「『]([^〈《<【〔[「『〉》>】〕\]」』]{1,40})[〉》>】〕\]」』]/g, (all, t) => DICE_ALONE.test(`(${t})`) ? ` (${t.trim()}) ` : ` ${keep(t.trim(), false)} `);
+    s = s.replace(/([\d%)]|DB|のダメージ)\s*・\s*(?=\D)/gi, "$1 , ");                         // 1D3+DB・かぎ爪 45%
+    // brackets that belong to a label: 芸術(魔術) 射撃(32口径拳銃) ; notes: (絶命時に発動する) ; a damage: かぎ爪(1D6+DB) 50%(1D3)
+    s = s.replace(/\(([^()]*[^\d\s/()%.+\-][^()]*)\)/g, (all, t, at, whole) => {
+      const front = whole.slice(0, at), apart = RATED.test(front) || (damageIn(all) && (!front.trim() || SAYS_DAMAGE.test(all)));
+      return apart ? ` ${keep(all, true)} ` : keep(all, true);
+    });
+    s = s.replace(/((?:DB|DB\/2|d\d+)\s*)\(([+\-]\d+)\)/gi, (all, before, n) => before + keep(`(${n})`, true)); // 1D3+DB(+1)
+    s = rateFirst(s);
+    s = s.replace(/※(?:\s*\d+(?!\d*d\d))?/gi, " ");                                         // 99%※2
     s = s.replace(/\b([A-Z])\s+([A-Z]{2})\b/g, (all, a, b) => JOINABLE.has(a + b) ? a + b : all); // D EX
-    s = s.replace(/(^|[^\d])(\d(?: \d)+)(?!\d)/g, (all, pre, d) => pre + d.replace(/ /g, ""));      // 7 5
-    s = s.replace(/\s*\(\s*[\d\s/]*\)?/g, " ");                     // 12(60) 60(30/12) (1 0 : the other edition
+    s = s.replace(/(DB\/2)\s+(?=\d)/gi, "$1 , ");                                           // 1D6+DB/2 3 回攻撃
+    s = s.replace(/(^|[^\d])(\d(?: \d)+)(?!\d|[dD]\d)/g, (all, pre, d) => /d/i.test(pre) && !/^(?:1|\d 0)/.test(d) ? all : pre + d.replace(/ /g, "")); // 7 5 , 1D1 0 but not 1D6 2
+    s = s.replace(/(^|[^\d/])([1-9])(?:\s+(d)\s*|(d)\s+)(?=\d)/gi, "$1$2$3$4");                      // 1 D6 but not c 1/1 d 1/1
+    s = s.replace(/\s*\(\s*(?:(?=\d*d\d)|[\d\s/]*\)?)/gi, " ");      // 12(60) 60(30/12) (1 0 : the other edition, but not (1D3
     // paired labels: STR/DEX 60/50 , STR / CON | 80 / 65 , DB/ビルド +1D4/1
-    s = s.replace(/((?:[A-Za-z]{2,4}|[^\s\d,/:=|]{1,6})(?:\s*\/\s*(?:[A-Za-z]{2,4}|[^\s\d,/:=|]{1,6}))+)\s*[:=|]?\s*([+\-]?\d+(?:[dD]\d+)?(?:\s*\/\s*[+\-]?\d+(?:[dD]\d+)?)+)/g,
+    s = s.replace(/([^\s\d,/:=|]{0,5}[^\s\d,/:=|+\-](?:\s*\/\s*[^\s\d,/:=|]{0,5}[^\s\d,/:=|+\-])+)\s*[:=|]?\s*([+\-]?\d+(?:[dD]\d+)?(?:\s*\/\s*[+\-]?\d+(?:[dD]\d+)?)+)/g,
       (all, labels, values) => {
         const ls = labels.split(/\s*\/\s*/), vs = values.split(/\s*\/\s*/);
-        return ls.length === vs.length ? ls.map((l, i) => `${l} ${vs[i]}`).join(" , ") : all;
+        return ls.length === vs.length && !ASIDE.test(ls[0]) ? ls.map((l, i) => `${l} ${vs[i]}`).join(" , ") : all;
       });
-    s = s.replace(/(成功率|成功値|技能値|確率)/g, " ").replace(/%/g, " ");
+    s = s.replace(/(成功率|成功値|技能値|確率)/g, " ").replace(/%/g, " ").replace(/(^|\s)\/(?=\s*\d*d\d)/gi, "$1 , ");
     for (let i = 0; i < 3; i++) s = s.replace(/(\d*[dD]\d+)\s*([+\-])\s*(?=\d|DB\b|db\b)/g, "$1$2");  // 1D10 + DB
-    s = s.replace(/[、,|;]/g, " , ");
-    s = s.replace(/\/(?!\s*[+\-]?\d)/g, " , ").replace(/([^\d\s])\s*\//g, "$1 , ");          // a slash between numbers is n/m
+    s = s.replace(/[、,|;]/g, " , ").replace(/\s*(。)\s*/g, " $1 ").replace(/[→⇒]/g, " ");
+    s = s.replace(/\/(?!\s*[+\-]?\d)/g, " , ").replace(/(\+DB\/(?=2(?!\d)))|([^\d\s])\s*\//gi, (all, half, ch) => half || ch + " , "); // a slash between numbers is n/m
     s = s.replace(/([^\s\d:=])\s*[:=]\s*/g, "$1 ");                                           // HP:12
     s = s.replace(/([^\s\d.+\-*/(,dD])(?=\d)/g, "$1 ");                                         // STR12 (not 1d6)
     s = s.replace(/(\d)(?=[^\s\d.dD+\-*/),])/g, "$1 ");                                         // 99天文学
@@ -382,69 +438,131 @@
 
   const restoreWith = prot => t => t.replace(/[-]/g, c => prot[c.charCodeAt(0) - PROT].text);
 
+  // のダメージ+拘束 -> 拘束 , (貫通) -> 貫通 , のダメージを与える。 -> nothing
+  const noteOf = t => t.replace(/^[+\s。]+/, "").replace(/^の?ダメージ(?!・?ボーナス)/, "").replace(/^[+\s。]+|^を.*$/g, "").replace(/^\(([^()]*)\)$/, "$1");
+
+  // 4D6/2D6/1D6: a damage for each distance. In one line it would be rolled as a division
+  function setDice(item, dice, note) {
+    const [first, ...others] = dice.split(/\/(?=\d*d\d)/i);
+    item.damage = first;
+    item.note = note || "";
+    if (others.length) item.alts = others.map(damage => ({ damage, note: item.note }));
+    return item;
+  }
+  const diceOf = s => [s.damage, ...(s.alts || []).map(a => a.damage)].join("/");
+
+  // -> the value of DB when it is told with the damage: 1D3+DB(+1D4)
   function setDamage(item, token, restore) {
     const t = restore(token);
     const m = DICE.exec(t);
-    item.damage = m[0];
-    item.note = t.slice(m[0].length).replace(/^[+\s]+/, "").replace(/^の?ダメージ/, "").replace(/^[+\s]+/, "");
+    setDice(item, m[0], noteOf(t.slice(m[0].length)));
+    const db = item.note.replace(/^[‐-–−]/, "-");
+    if (!/DB(?:\/2)?$/i.test(m[0]) || !/^(?:[+\-]?\d*d\d+|[+\-]\d+)$/i.test(db)) return "";
+    item.note = "";
+    return db;
   }
 
   // -> { items: [{ label, value, max, raw, damage, note }], leftover: [text], stopped }
-  function readItems(text, prot) {
+  // An item with a damage and no value: an attack whose success rate is not told. Without a label: nothing tells whose it is.
+  // above: the skill on a line above that waits for its damage, given: does the NPC have this value already?
+  function readItems(text, prot, above, given) {
     const restore = restoreWith(prot);
     const tokens = text.split(" ").filter(Boolean);
     const isNote = t => t.length === 1 && t.charCodeAt(0) >= PROT && prot[t.charCodeAt(0) - PROT] && prot[t.charCodeAt(0) - PROT].paren;
+    const wordOf = t => restore(t).replace(MARKS, "");
     const items = [], leftover = [];
-    let label = [], last = null;
+    let label = [], last = null, owner = above || null; // the item before, and the last one that can have a damage
     const flush = () => { if (label.length) leftover.push(restore(label.join(" "))); label = []; };
-    const after = (i, item) => { // damage right after a value: 1d6 / ダメージ 1d6 / 1d6のダメージ / (注)1d4ダメージ+拘束 / (ダメージ1d6)
-      let k = i;
-      if (tokens[k] && isNote(tokens[k])) {
-        const m = DAMAGE_IN.exec(restore(tokens[k]));                              // (ダメージ1D6、対象はランダム)
-        if (m) { item.damage = m[1].replace(/\s+/g, ""); return k + 1; }
-        k++;
-      }
-      if (tokens[k] && DAMAGE_WORD.test(restore(tokens[k])) && tokens[k + 1] && DICE_START.test(tokens[k + 1])) k++;
-      if (!tokens[k] || !DICE_START.test(tokens[k])) return i;
-      setDamage(item, tokens[k], restore);
+    // The label in front of a value, without bullets and dashes. What stands before a label we know is no part of it:
+    // 41 歳 STR 13 , 装甲なし DB +1D4 (but 通常 HP 12 / 変身後 HP 30: the second is no HP)
+    const named = () => {
+      const from = j => CANON.get(key(label.slice(j).map(wordOf).join("")));
+      const at = label.findIndex((w, j) => label.length - j <= 12 && from(j)), before = at > 0 ? wordOf(label[at - 1]) : "", known = at > 0 && from(at).label;
+      if (known && !CANON.has(key(before)) && !LIMIT.test(before) && !given(known) && !items.some(it => (CANON.get(key(it.label)) || it).label === known)
+        && (known === "DB" || ASIDE.test(before) || /^[a-z]+$/i.test(wordOf(label[at])))) leftover.push(restore(label.splice(0, at).join(" ")));
+      return label.map(wordOf).filter(w => /[\p{L}\p{N}]/u.test(w)).join(" ").trim();
+    };
+    const take = (k, item) => { // the dice at k are the damage of item. -> where to go on
+      const db = setDamage(item, tokens[k], restore), word = restore(tokens[k]);
+      if (db) tokens.splice(k + 1, 0, ",", "DB", db);
+      if (/^DB/i.test(word.slice(DICE.exec(word)[0].length))) leftover.push(word);  // 1D6+2DB: only a part of it was read
       k++;
-      if (tokens[k] && /^の?ダメージ/.test(restore(tokens[k]))) {
-        const rest = restore(tokens[k]).replace(/^の?ダメージ/, "").replace(/^[+\s]+/, "");
+      if (tokens[k] && /^の?ダメージ(?!・?ボーナス)/.test(restore(tokens[k]))) {
+        const rest = noteOf(restore(tokens[k]));
         if (rest) item.note = item.note ? item.note + " " + rest : rest;
         k++;
       }
       return k;
     };
+    const after = (i, item) => { // damage right after a value: 1d6 / ダメージ 1d6 / 1d6のダメージ / (注)1d4ダメージ+拘束 / (ダメージ1d6) / (1d6)
+      const none = !hurts(item.label); // 回避 40 1d3 is taken as it stands, but not 回避 40 ダメージ 1D3+DB
+      let k = i;
+      if (tokens[k] && isNote(tokens[k])) {
+        const note = restore(tokens[k]), told = damageIn(note);
+        if (told && !(none && SAYS_DAMAGE.test(note))) { setDice(item, told); return k + 1; }
+        k++;
+      }
+      const said = tokens[k] && DAMAGE_WORD.test(wordOf(tokens[k])) && tokens[k + 1] && DICE_START.test(tokens[k + 1]);
+      if (said) k++;
+      if (!tokens[k] || !DICE_START.test(tokens[k]) || (none && (said || /DB/i.test(tokens[k])))) return i;
+      return take(k, item);
+    };
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i], word = restore(t);
-      if (t === "," || t === "/") { flush(); continue; }
-      if (isNote(t) && !label.length) continue;
-      if (/^呪文/.test(word) && !(tokens[i + 1] && NUM.test(tokens[i + 1]))) { // a spell and what it does
+      let next = tokens[i + 1] || "";
+      if (/^[,/。]$/.test(t)) { flush(); continue; }
+      if (t.length > 1 && NUM.test(next) && isNote(t.slice(-1)) && damageIn(restore(t.slice(-1)))) { tokens.splice(i--, 1, t.slice(0, -1), t.slice(-1)); continue; } // こぶし(1D3) 50
+      if (isNote(t)) {
+        const told = damageIn(word), db = DB_NOTE.exec(word), dice = SAYS_DAMAGE.test(word) ? ["dmg", told] : [told];
+        if (db && !label.length && (!last || last.damage || !hurts(last.label))) { tokens.splice(i--, 1, ",", "DB", db[1]); continue; }
+        if (told && label.length && NUM.test(next)) { tokens.splice(i--, 2, next, ...dice); continue; }
+        if (told && (!label.length || DAMAGE_WORD.test(wordOf(label[label.length - 1])) || SAYS_DAMAGE.test(word))) { tokens.splice(i--, 1, ...dice); continue; }
+        if (!label.length) { if (db) leftover.push(word); continue; }
+      }
+      if (/^呪文/.test(word) && !/なし$/.test(word) && !(next && (NUM.test(next) || restore(next) === W.none))) { // a spell and what it does
         flush();
-        leftover.push(restore(tokens.slice(i).join(" ")));
+        const rest = restore(tokens.slice(i).join(" ")).replace(/\s*(。)\s*/g, "$1");
+        for (const damage of rest.match(EVERY_DICE_DB) || []) items.push({ label: "", value: null, max: null, raw: damage, damage, note: "" });
+        leftover.push(rest);
         return { items, leftover, stopped: true };
       }
       if (word === W.none && label.length) { label = []; continue; }            // 装甲なし
       // DB+1D4: a label and its value. Right behind a skill it may be the damage (こぶし 50 DB+1D3): shown as not read
-      const glued = !label.length && DB_GLUED.exec(t);
-      if (glued && (!last || tokens[i - 1] === "," || CANON.has(key(last.label)))) { tokens.splice(i--, 1, glued[1], glued[2]); continue; }
+      const glued = DB_GLUED.exec(t);
+      if (glued && (label.length ? ASIDE.test(wordOf(label[label.length - 1])) : !last || tokens[i - 1] === "," || !hurts(last.label))) { flush(); tokens.splice(i--, 1, glued[1], glued[2]); continue; }
       if (label.length && NUM.test(t)) {
+        const name = named();
+        if (!name) { label.push(t); flush(); continue; }                         // 〉 45
         const [a, b] = t.split("/");
-        const item = { label: restore(label.join(" ")).trim(), value: parseFloat(a), max: b == null ? null : parseFloat(b), raw: a, damage: "", note: "" };
+        const item = { label: name, value: parseFloat(a), max: b == null ? null : parseFloat(b), raw: a, damage: "", note: "" };
         label = [];
         items.push(item);
+        if (kindOf(item) !== "skill" || ABOUT.test(name)) {                      // HP 12 1D6: not its damage
+          if (!ABOUT.test(name)) last = null;                                    // かぎ爪 45 攻撃回数 2 1D6: still かぎ爪
+          if (isNote(next = tokens[i + 1] || "") && !SAYS_DAMAGE.test(restore(next))) i++; // STR 13(3D6)
+          continue;
+        }
         last = item;
+        if (hurts(name)) owner = item;
         i = after(i + 1, item) - 1;
         continue;
       }
       if (DICE_START.test(t)) {
-        const damageWord = label.length === 1 && DAMAGE_WORD.test(restore(label[0]));
-        if (label.length && !damageWord) {                                       // DB 1d6
-          items.push({ label: restore(label.join(" ")).trim(), value: null, max: null, raw: restore(t), damage: "", note: "" });
-          label = [];
-          continue;
-        }
-        if (last && !last.damage) { label = []; i = after(i, last) - 1; continue; } // ダメージ 1d6 / 1d6のダメージ
+        const before = label.length ? wordOf(label[label.length - 1]) : "", of = DAMAGE_OF.exec(before);
+        const said = DAMAGE_WORD.test(before) || !!of;                            // ダメージ 1d6 , こぶしダメージ 1d6
+        if (said) label.splice(-1, 1, ...(of ? [of[1]] : []));
+        const told = said || /DB/i.test(t) || /^の?ダメージ(?!・?ボーナス)/.test(restore(next));
+        let name = named();
+        if (name && (!told || isDb(key(name)))) { items.push({ label: name, value: null, max: null, raw: word, damage: "", note: "" }); label = []; continue; } // DB 1d6
+        if (!hurts(name)) name = "";                                              // HP ダメージ 1D6
+        const to = name ? null : told ? owner : last;
+        const item = to && !to.damage ? to : told && !to ? { label: name, value: null, max: null, raw: word, damage: "", note: "" } : null;
+        label = [];
+        if (!item) { leftover.push((said ? before + " " : "") + word); continue; } // the second damage of a skill
+        if (item !== to) items.push(item);
+        last = owner = item;
+        i = take(i, item) - 1;
+        continue;
       }
       label.push(t);
     }
@@ -459,6 +577,14 @@
   const hasDigit = t => /\d/.test(t.normalize("NFKC"));
   const opens = t => (t.match(/[〈《<【〔[「『(（＜]/g) || []).length;
   const closes = t => (t.match(/[〉》>】〕\]」』)）＞]/g) || []).length;
+
+  // ダメージ | 1D3 , DB | +1D4 , 1D6+ | DB , 1D6 | +DB : one thing on two lines
+  function goesOn(above, below) {
+    const a = above.normalize("NFKC"), b = below.normalize("NFKC");
+    if (/(?:ダメージ|威力)\s*:?$/.test(a)) return DICE_START.test(b) && !/d\d[^、,。]*$/i.test(a); // not 1d6のダメージ | 1d8 しっぽ
+    if (/(?:DB|ダメージ・?ボーナス|ダメボ)\s*:?$/i.test(a)) return /^[+\-±−]?\s*(?:\d*d\d+|\d+(?![\d\s]*[匹人体]))/i.test(b) && !/\+\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*:?$/i.test(a);
+    return /d\d+\s*\+$/i.test(a) ? /^(?:\d|DB|ダメ)/i.test(b) : /d\d+$/i.test(a) && /^\+\s*(?:\d|DB|ダメ)/i.test(b);
+  }
 
   // PDF copies break lines inside an item. Join them back. -> [{ line, text, raw }]
   function joinLines(rows) {
@@ -475,6 +601,7 @@
         if (/[^\d\s%％。]$/.test(p) && !PROSE.test(p) && /^\d[\d ]*(?:[%％(（\s]|$)/.test(t) && !sectionOf(p.normalize("NFKC"))) {
           prev.text = p + " " + t; prev.raw.push(row.text); continue;              // 〈図書館〉 + 80
         }
+        if (goesOn(p, t)) { prev.text = p + " " + t; prev.raw.push(row.text); continue; }
       }
       out.push({ line: row.line, text: t, raw: [row.text] });
     }
@@ -489,8 +616,33 @@
     return 6;
   }
 
+  // Sentences that are data all the same: 牙 40%、ダメージ 1D6。 / 〈回避〉 40。 / 触手 1D6+DB。 A DB in the others is a damage:
+  // 命中すると 1D6+DB のダメージ -> { data, rest: the sentences that are not }
+  const RATE = new RegExp(/^([^\d、。]{0,23}[^\d、。\sはがをにでともの約第])\s*\d{1,3}(?!\d*d\d)\s*(%?)\s*(?:\([^()]*\)\s*)*/.source
+    + `(?=$|${/[、,。]/.source}|${/[\s:/|→⇒〈《<【〔[「『(]*/.source}(?:${/の?ダメ|(?:(?:威力|dmg|damage)\s*[:=]?\s*)?\d*d\d/.source}|${ABOUT_WORDS}))`, "i");
+  const VERB = /^[ぁ-ゟ]+[うくぐすつぬぶむる]$/; // まとわりつく
+  const nameLike = t => VERB.test(t) || (t.length <= 12 && !/.[はがをにと]|[でもの]$/.test(t));
+  function isData(s, hasDice) {
+    const rate = RATE.exec(rateFirst(s)) || RATE.exec(s.replace(/\([^()]*\)/g, " "));
+    const dice = /^([^\d、。]+?)\s*\d*d\d+(?:\s*[+\-]\s*\d+)*\s*(?:\+\s*DB|\)?\s*。*$)|^([^\d、。]+?)の?(?:ダメージ|威力)\s*:?\s*\d*d\d/i.exec(s);
+    if (rate) return !!rate[2] || SKILLS.has(baseKey(rate[1].replace(BRACKETS, ""))) || (hasDice ? nameLike(rate[1]) : VERB.test(rate[1]));
+    return DAMAGE_FIRST.test(s) || (!!dice && nameLike((dice[1] || dice[2]).replace(/[^\p{L}\p{N}]*(?:ダメージ|威力)?[^\p{L}\p{N}]*$/u, "")));
+  }
+  function cutProse(text) {
+    const data = [], rest = [];
+    for (const s of text.match(/[^。]+。*/g) || []) {
+      if (isData(s.trim(), /d\d/i.test(text))) { data.push(s); continue; }
+      rest.push(s.trim());
+      for (const d of s.match(EVERY_DICE_DB) || []) data.push("dmg " + d);
+    }
+    return { data: data.join(" , "), rest };
+  }
+
   // 「いらっしゃい」「また来たのかい」: each of them is a line of its own
   const speeches = text => /^(?:「[^「」]*」\s*){2,}$/.test(text) ? text.match(/「[^「」]*」/g) : [text];
+
+  // かぎ爪ダメージ / かぎ爪ダメージ（拘束）, in the page's language
+  const damageLabel = (label, note) => (note ? tr("{label}ダメージ（{note}）", { label, note }) : tr("{label}ダメージ", { label })).trim();
 
   // hints, noDb: the messages, and the NPCs whose DB nothing tells, are added to these
   function readBlock(rows, o, labelsOut, hints, noDb) {
@@ -500,10 +652,11 @@
       secret: null, invisible: null, hideStatus: null, status: [], params: [], faces: [], source: [],
     };
     const skills = [], explicit = [], speech = [], memo = [], prose = [];
-    const weaponDamage = new Map();
+    const weapons = []; // damages listed apart
     const times = new Map(); // how often HP, STR ... are given: more than once when several NPCs are joined
     let count = 1, section = "stats", weapon = "", lastSkill = null;
-    let oneSkillAt = -1, db = null, without = false; // the last line with just one skill, the value of DB, "DB なし"
+    let oneSkillAt = -1, title = { at: -1, text: "" }; // the last line with just one attack, and the last one that is nothing but a word
+    let db = null, without = false; // the value of DB, "DB なし"
     // read: what came out of the line, keys: the label each of them came from (to choose its kind again)
     const source = (l, state, read, keys) => c.source.push({ line: l.line, text: l.raw.join("\n"), state, read: read || [], keys: keys || [] });
 
@@ -545,10 +698,12 @@
       let text = nfkc;
       const sec = sectionOf(nfkc);
       if (sec) {
-        section = sec.kind;
+        const none = NOTHING.test(sec.rest); // 呪文: なし opens nothing: what follows is read
+        section = none ? "stats" : sec.kind;
         weapon = "";
         if (!sec.rest) { source(l, "section"); return; }
-        text = sec.rest;
+        text = none ? sec.rest.replace(NOTHING, "") : sec.rest;
+        if (!text) { source(l, "skip"); return; }
       }
       if (section === "memo") { memo.push(text); source(l, "read", [tr("メモ")]); return; }
       if (section === "speech") {
@@ -557,17 +712,31 @@
         source(l, "read", said.map(t => tr("パレット: {command}", { command: t })));
         return;
       }
-      if (section === "text" || /^[#※]/.test(text)) { prose.push(text); source(l, "skip"); return; }
       const plain = text; // for the memo, as it was written
-      text = tidyDb(text);
+      text = tidyDb(text).replace(MARKS, "");
+      // DB +1D4 or こぶし 50% 1D3+DB: the spells and remarks are over
+      if (section === "text" && (DB_GIVEN.test(text) || (DICE_DB.test(text) && (RATE.exec(text) || [])[2]))) section = "stats";
+      const remark = section === "text" || /^[#※]/.test(plain); // only a damage with a DB is taken out of these
+      if (remark && (/^#/.test(plain) || !DICE_DB.test(text))) { prose.push(plain); source(l, "skip"); return; }
+      if (section !== "palette" && SAN_LOSS.test(text)) {
+        text = text.replace(SAN_LOSS, " ").trim();
+        if (!/[\p{L}\p{N}]/u.test(text)) { prose.push(plain); source(l, "skip"); return; }
+      }
       if (saysNoDb(text)) without = true;
-      // the damage of the skill above: 1d6のダメージ, or 1D3+DB and nothing else when that line has one skill
-      const whole = DICE.exec(text);
-      const damageLine = DICE_START.test(text) && lastSkill && !lastSkill.damage && !/【/.test(text)
-        && (/ダメージ|威力/.test(text) || (oneSkillAt === idx - 1 && /DB/i.test(text) && whole[0] === text));
+      if (ABOUT.test(text)) { // こぶし / 射程: タッチ / ダメージ 1D3+DB
+        if (title.at === idx - 1) title.at = idx;
+        if (oneSkillAt === idx - 1) oneSkillAt = idx;
+      }
+      const above = lastSkill && !lastSkill.damage && title.at !== idx - 1 ? lastSkill : null; // waits for its damage
+      // the damage of the skill above: 1d6のダメージ, or 1D3+DB when that line has one attack
+      const dice = DICE_START.test(text) ? DICE.exec(text)[0] : "", behind = text.slice(dice.length);
+      const alone = /^\s*(?:$|[、,。/|(])/.test(behind) && !/d100$/i.test(dice), withDbDice = alone && /DB/i.test(dice);
+      const damageLine = dice && lastSkill && !lastSkill.damage && !/【/.test(text) && (/ダメージ|威力/.test(text) || (oneSkillAt === idx - 1 && alone));
+      // the damage of a weapon or word above, or nobody's
+      const apart = dice && !damageLine && !/【/.test(text) && (/^\s*の(?:ダメージ|威力)|^ダメージ/.test(behind) || (alone && weapon) || (withDbDice && title.at === idx - 1));
       // commands written in the scenario: CCB<=45 しっぽ / sCCB<=40 【キック】 sCCB<=35 【回避】 1d6 【…】
-      if (section === "palette" || (!damageLine && (COMMAND.test(text) || /<=/.test(text)))) {
-        const [, times, all] = /^((?:(?:x|rep|repeat)\d+\s+)?)(.*)$/i.exec(joinDb(plain)); // x2 1d6 【…】 is one roll
+      if (section === "palette" || (!damageLine && !apart && (COMMAND.test(text) || /<=/.test(text)))) {
+        const [, times, all] = /^((?:(?:x|rep|repeat)\d+\s+)?)(.*)$/i.exec(joinDb(COMMAND.test(text) ? plain.replace(MARKS, "") : plain)); // x2 1d6 【…】 is one roll
         const cmds = all.split(/\s+(?=s?(?:CCB?|RESB?|CBRB?)\s*(?:<=|\()|s?\d*[dD]\d+(?:[+\-*/](?:\d*d?\d+|DB)|[+\-*/]?\{DB\})*\s*[【[(])/i)
           .map(t => t.trim()).filter(Boolean).map(t => /【/.test(t) ? t : t.replace(/^(\S+)\s+(.+)$/, `$1 ${LB}$2${RB}`))
           .map((t, i) => bindDb(i ? t : times + t, "{DB}"));
@@ -577,43 +746,84 @@
       }
       if (damageLine || (lastSkill && /^(?:もしくは|または|or)\s*\d*[dD]\d+/i.test(text))) { // 1d6のダメージ (on its own line)
         const alt = !damageLine;
-        const p = prepare(text.replace(/^(?:もしくは|または|or)\s*/i, ""));
+        const [head, ...others] = text.replace(/^(?:もしくは|または|or)\s*/i, "").split(/[、,。|]|\/(?!\s*\d)/);
+        const more = others.filter(t => /\d/.test(t) && !ABOUT.test(t.trim())); // 1D3+DB、射程 3m、回避 40
+        const p = prepare(head);
         const [tok, ...rest] = p.text.split(" ");
         const item = { damage: "", note: "" };
-        setDamage(item, tok, restoreWith(p.prot));
+        const told = setDamage(item, tok, restoreWith(p.prot));
         // もしくは1D6+DB（肉切りナイフ使用時）: the note in brackets says when
         const note = rest.find(t => t.length === 1 && p.prot[t.charCodeAt(0) - PROT] && p.prot[t.charCodeAt(0) - PROT].paren);
         if (note && !item.note) item.note = p.prot[note.charCodeAt(0) - PROT].text.replace(/^\(|\)$/g, "");
         if (alt) (lastSkill.alts = lastSkill.alts || []).push(item); else Object.assign(lastSkill, item);
-        source(l, "read", [tr("{label}のダメージ {damage}", { label: lastSkill.label, damage: item.damage })]);
+        if (told) more.unshift("DB " + told); // 1D3+DB(+1D4)
+        if (!more.length) { source(l, "read", [tr("{label}のダメージ {damage}", { label: lastSkill.label, damage: diceOf(item) })]); return; }
+        text = more.join(" , ");
+      }
+      if (/^(?:もしくは|または|or)\s*\d*d\d/i.test(text)) text = text.replace(/^\D+/, "dmg "); // nobody's
+      // (ダメージ1d8/ 装弾数6 /…) or (1D3+DB) under a skill
+      if (/^[(（][^)）]*[)）]\s*。?\s*$/.test(text) && section !== "weapons" && !DB_NOTE.test(text)) {
+        const told = damageIn(text.replace(/\s*。?\s*$/, ""));
+        if (told && above) { setDice(above, told); source(l, "read", [tr("{label}のダメージ {damage}", { label: above.label, damage: told })]); return; }
+        if (!told) { source(l, "skip"); return; }
+      }
+      let p = prepare(text);
+      const [first, second] = p.text.split(" "), firstWord = restoreWith(p.prot)(first || "");
+      // 杖 / ダメージ1D6 ＋ DB、長さ… , ナイフ 1D4+DB. What has a value of its own is read as ever: こぶし 50 1D3 , 回避 40 , STR 13
+      const valued = /%|％/.test(l.text) || DB_GIVEN.test(text) || /^[^\d\s]+\s*\d{1,3}\s*[\s、,]\s*(?:ダメージ\s*:?\s*)?\d*d\d/i.test(text)
+        || (NUM.test(second || "") && !hurts(firstWord) && !ABOUT.test(firstWord));
+      if (section === "weapons" && !valued) {
+        if (/。/.test(text)) { // 日本刀 1D10+DB。 but not 1D6 ターンで止まる。
+          const { data, rest } = cutProse(text);
+          prose.push(...rest);
+          if (!data) { source(l, "skip"); return; }
+          text = data;
+        }
+        const bare = t => t.replace(BRACKETS, "").replace(/\s+/g, "").replace(/^\(+|[(:。]+$/g, "");
+        const parts = text.split(/[、,;|]/).filter(t => DICE_ANY.test(t) && (SAYS_DAMAGE.test(t) || !NO_DAMAGE.test(t))), read = []; // 日本刀 1D10+DB、ナイフ 1D4+DB
+        if (!parts.length && ABOUT.test(text)) { source(l, "skip"); return; } // 日本刀 / 射程: タッチ / ダメージ…
+        if (!parts.length) { weapon = bare(text); source(l, "read", [tr("武器: {name}", { name: weapon })]); return; }
+        for (const part of parts) {
+          const m = DAMAGE_IN.exec(part) || DICE_ANY.exec(part), damage = m[1].replace(/\s+/g, ""), before = bare(part.slice(0, m.index));
+          const label = DAMAGE_IN.test(part) && /^$|[\d:]|[両片]手|タッチ|射程|回数|攻撃|装弾|耐久|時$|の$/.test(before) ? weapon || before : before || weapon;
+          const w = label || !above || above.damage ? { label, value: null, damage: "", note: "" } : above;
+          setDice(w, damage);
+          if (w !== above) weapons.push(w);
+          read.push(label ? tr("{label}のダメージ {damage}", { label, damage }) : `${damageLabel(w.label, "")} ${damage}`);
+          weapon = "";
+        }
+        source(l, "read", read);
         return;
       }
-      // (ダメージ1d8/ 装弾数6 /…) under a weapon skill
-      if (/^\s*[(（][^)）]*[)）]\s*$/.test(text) && section !== "weapons") {
-        const m = DAMAGE_IN.exec(text);
-        if (m && lastSkill && !lastSkill.damage) {
-          lastSkill.damage = m[1].replace(/\s+/g, "");
-          source(l, "read", [tr("{label}のダメージ {damage}", { label: lastSkill.label, damage: lastSkill.damage })]);
-        } else source(l, "skip");
+      // one word: the name of what follows (かぎ爪 / ダメージ 1D6+DB)
+      if (/^[^\s\d。、,:]{1,16}$/.test(text) && /\p{L}/u.test(text) && !/^呪文|なし$/.test(text)) {
+        title = { at: idx, text: text.replace(BRACKETS, "").replace(/^\((.*?)\)?$/, "$1") };
+        prose.push(plain);
+        source(l, "skip");
         return;
       }
-      if (section === "weapons" && !/%|％/.test(l.text) && !DB_GIVEN.test(text)) { // 杖 / ダメージ1D6 ＋ DB、長さ…
-        const m = DAMAGE_IN.exec(text);
-        if (m && weapon) { weaponDamage.set(baseKey(weapon), m[1].replace(/\s+/g, "")); source(l, "read", [tr("{label}のダメージ {damage}", { label: weapon, damage: m[1].replace(/\s+/g, "") })]); }
-        else if (!m) { weapon = text.replace(/[〈《<【〔「『〉》>】〕」』]/g, "").replace(/\s+/g, "").trim(); source(l, "read", [tr("武器: {name}", { name: weapon })]); }
-        else source(l, "skip");
-        return;
+      if (remark || (PROSE.test(p.text.replace(/[-]/g, "")) && !CANON.has(key(firstWord)))) {
+        const { data, rest } = cutProse(text);
+        if (!data) { prose.push(plain); source(l, "skip"); return; }
+        prose.push(...rest);
+        p = prepare(data);
       }
-      const p = prepare(text);
-      const firstWord = restoreWith(p.prot)(p.text.split(" ")[0] || "");
-      if (PROSE.test(p.text.replace(/[-]/g, "")) && !CANON.has(key(firstWord))) { prose.push(plain); source(l, "skip"); return; }
-      const { items, leftover, stopped } = readItems(p.text, p.prot);
+      const { items, leftover, stopped } = readItems(p.text, p.prot, above, label => c.status.concat(c.params).some(x => x.label === label));
       // what follows a spell is its description, not data that was missed
       if (stopped) prose.push(leftover.pop());
-      const read = [], keys = [], before = skills.length;
+      const read = [], keys = [];
+      let attacks = 0;
+      if (above && above.damage) { read.push(tr("{label}のダメージ {damage}", { label: above.label, damage: diceOf(above) })); keys.push(""); }
       for (const it of items) {
-        const k = key(it.label), known = CANON.get(k);
-        const auto = known ? known.kind : it.value == null ? "param" : it.max != null ? "status" : /[点値数]$/.test(it.label) ? "status" : "skill";
+        if (!it.label) { // a damage alone: the word on the line above may be its name
+          const s = { label: title.at === idx - 1 ? title.text : "", value: null, damage: it.damage, note: it.note, alts: it.alts };
+          skills.push(s);
+          lastSkill = s;
+          read.push(s.label ? tr("{label}のダメージ {damage}", { label: s.label, damage: diceOf(s) }) : `${damageLabel("", s.note)} ${diceOf(s)}`);
+          keys.push("");
+          continue;
+        }
+        const k = key(it.label), known = CANON.get(k), auto = kindOf(it);
         const kind = (o.labels && o.labels[k]) || auto;
         const label = known ? known.label : it.label.replace(/:/g, FULL_COLON);
         // written: as the scenario wrote it (耐久力), label: what it becomes (HP)
@@ -621,10 +831,12 @@
         entry.count++;
         labelsOut.set(k, entry);
         keys.push(k);   // one for each read.push() below
+        const dbBefore = db; // told with every damage: 1D3+DB(+1D4)
         if (label === "DB") db = normDb(it.raw);
         if (kind === "ignore") { read.push(tr("（使わない）{label}", { label })); continue; }
+        if (it.damage && kind !== "skill") skills.push({ label, value: null, damage: it.damage, note: it.note, alts: it.alts }); // chosen to be a parameter
         if (kind === "initiative") { c.initiative = it.value; read.push(tr("イニシアチブ {value}", { value: it.value })); continue; }
-        if (known && kind !== "skill") times.set(label, (times.get(label) || 0) + 1);
+        if (known && kind !== "skill" && !(label === "DB" && dbBefore === db)) times.set(label, (times.get(label) || 0) + 1);
         if (kind === "status") {
           const s = { label, value: it.value == null ? 0 : it.value, max: it.max == null ? (it.value == null ? 0 : it.value) : it.max };
           const at = c.status.findIndex(x => x.label === label);
@@ -636,20 +848,25 @@
           if (at >= 0) c.params[at].value = value; else c.params.push({ label, value });
           read.push(`${label} ${value}`);
         } else {
-          const s = { label, value: it.value == null ? 0 : it.value, damage: it.damage, note: it.note };
+          const s = { label, value: it.value, damage: it.damage || (it.value == null ? it.raw : ""), note: it.note, alts: it.alts };
           skills.push(s);
-          lastSkill = s;
-          read.push(`${label} ${s.value}` + (s.damage ? tr("（ダメージ {damage}）", { damage: s.damage }) : ""));
+          if (hurts(label)) { lastSkill = s; attacks++; }
+          read.push(label + (s.value == null ? "" : " " + s.value) + (s.damage ? tr("（ダメージ {damage}）", { damage: diceOf(s) }) : ""));
         }
       }
-      if (skills.length === before + 1) oneSkillAt = idx;
+      if (attacks === 1) oneSkillAt = idx;
       const unread = leftover.filter(hasDigit);
-      source(l, !items.length && !unread.length ? "skip" : unread.length ? (items.length ? "partial" : "unread") : "read", read.concat(unread.map(t => `⚠${t}`)), keys); // ⚠ marks what was not read
-      if (!items.length && !unread.length) prose.push(plain);
+      source(l, unread.length ? (read.length ? "partial" : "unread") : read.length ? "read" : "skip", read.concat(unread.map(t => `⚠${t}`)), keys); // ⚠ marks what was not read
+      if (!read.length && !unread.length) prose.push(plain);
     });
 
-    // weapons listed apart: 日本刀 90% + 武器: 日本刀 / ダメージ1D10+DB
-    for (const s of skills) if (!s.damage && weaponDamage.has(baseKey(s.label))) s.damage = weaponDamage.get(baseKey(s.label));
+    // Damages listed apart: 日本刀 90% + 武器: 日本刀 / ダメージ1D10+DB. Without a skill of that name they stay lines of their own.
+    skills.push(...weapons);
+    for (const w of skills.filter(s => s.value == null && s.label)) {
+      const same = skills.filter(s => s.value != null && baseKey(s.label) === baseKey(w.label)), open = same.filter(s => !s.damage);
+      for (const s of open) Object.assign(s, { damage: w.damage, note: w.note, alts: w.alts });
+      if (open.length || same.some(s => s.damage === w.damage)) skills.splice(skills.indexOf(w), 1);
+    }
     dexAsInitiative(c);
     const abilities = c.params.filter(p => ABILITIES.includes(p.label)).map(p => number(p.value)).filter(v => v != null);
     c.edition = editionOf(rows.map(r => r.text).join("\n"), abilities, skills);
@@ -657,13 +874,19 @@
     if (prefix && o.secretRoll) prefix = "s" + prefix;
     // what the scenario already wrote as commands is not written twice (1D3 【こぶし】 is the damage: the skill is still to come)
     const written = new Set();
-    for (const t of explicit) { const m = /【([^】]+)】/.exec(t); if (m && (/<=/.test(t) || !/^s?\d*d(?!100\b)\d/i.test(t))) written.add(key(m[1])); }
-    // 【かぎ爪ダメージ】 / 【かぎ爪ダメージ（拘束）】, in the page's language
-    const damageLabel = (label, note) => note ? tr("{label}ダメージ（{note}）", { label, note }) : tr("{label}ダメージ", { label });
+    const rolled = new Set(); // and neither is a damage: 1D4{DB}ナイフ
+    for (const t of explicit) {
+      const m = /【([^】]+)】/.exec(t);
+      if (m && (/<=/.test(t) || !/^s?\d*d(?!100\b)\d/i.test(t))) written.add(key(m[1]));
+      else if (m) rolled.add(key(tidyDb(t.split(/\s/)[0]) + m[1]).replace(/ダメージ$/, ""));
+    }
+    const damages = explicit.some(t => !/<=/.test(t) && /^(?:\w+\s+)?s?\d*d(?!100\b)\d/i.test(t)); // the scenario wrote those as well
     const palette = [];
     for (const s of skills) {
-      if (written.has(key(s.label))) continue;
-      if (prefix) palette.push(`${prefix}${s.value} ${LB}${s.label}${RB}`);
+      const has = written.has(key(s.label));
+      if ((has && damages) || (s.value == null && rolled.has(key(s.damage + s.label)))) continue;
+      if (s.value == null || has) { /* only a damage */ }
+      else if (prefix) palette.push(`${prefix}${s.value} ${LB}${s.label}${RB}`);
       else c.params.push({ label: s.label, value: String(s.value) });
       if (s.damage) palette.push(`${s.damage} ${LB}${damageLabel(s.label, s.note)}${RB}`);
       for (const a of s.alts || []) palette.push(`${a.damage} ${LB}${damageLabel(s.label, a.note)}${RB}`);
@@ -727,7 +950,7 @@
   // (the word stays: an empty line would end the NPC)
   const ABOUT_WEAPON = /(ダメージ|威力)\s*:?\s*[+\-]?\d.*$/gm;
   const charsOf = text => parseMemo(text.normalize("NFKC").replace(ABOUT_WEAPON, "$1")).chars;
-  const labelsOf = c => c.source.flatMap(l => l.keys).map(k => CANON.has(k) ? CANON.get(k).label : k);
+  const labelsOf = c => c.source.flatMap(l => l.keys).filter(Boolean).map(k => CANON.has(k) ? CANON.get(k).label : k);
 
   function isAnother(above, below) {
     const blank = /\n\s*\n/; // only the two that touch are read

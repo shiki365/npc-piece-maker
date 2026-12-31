@@ -194,6 +194,97 @@ test("memo: the DB in the damage, however it is written", () => {
   assert.deepStrictEqual([other.params[0].value, other.source[2].state], ["+1D4", "partial"]);
 });
 
+// The palette of "番犬" with these lines, the value of DB (when a damage needs it), and what could not be read.
+const damageOf = t => {
+  const c = P.parseMemo("番犬\n" + t, { roll: "ccb" }).chars[0];
+  return [c.commands, (c.params.find(p => p.label === "DB") || { value: "" }).value, c.source.flatMap(s => s.read).filter(r => /^⚠/.test(r)).join()];
+};
+
+// One attack, its rate and its damage, put together in every way we know. The damage is there once and has the name of the attack.
+test("memo: a damage finds its attack, wherever it stands", () => {
+  const NAMES = [["こぶし", "こぶし"], ["〈噛みつく〉", "噛みつく"], ["近接戦闘（格闘）", "近接戦闘(格闘)"], ["・まとわりつく", "まとわりつく"]];
+  const RATES = [" 50%", "：50％", " 50", " 50%(25/10)", "（50%）", ""];
+  const BETWEEN = [[" ", ""], ["、", ""], ["：", ""], ["→", ""], [" / ", ""], [" ダメージ ", ""], ["、ダメージ：", ""], ["：ダメージ ", ""], ["（", "）"], ["（ダメージ", "）"], ["（素手 ", "）"], ["（", "、素手）"], ["［", "］"],
+    ["\nダメージ ", ""], ["\nダメージ：", ""], ["\n・ダメージ：", ""], ["\n【ダメージ】", ""], ["\n威力：", ""], ["\n（", "）"], ["\n", ""], [" ダメージ\n", ""], ["\n射程：タッチ\nダメージ：", ""], [" 攻撃回数 2 ", ""]];
+  const DICE = [["1D3+DB", "1D3{DB}"], ["１Ｄ３ ＋ ＤＢ", "1D3{DB}"], ["1D3+1+DB", "1D3+1{DB}"], ["1D6+半DB", "1D6{DB}/2"]];
+  const BEHIND = ["", "。", "、射程 タッチ", "のダメージを与える。", "、回避 40", "\n回避 40"];
+  const wrong = [];
+  let n = 0;
+  for (const [name, label] of NAMES) for (const rate of RATES) for (const [open, close] of BETWEEN) for (const [dice, roll] of DICE) for (const behind of BEHIND) {
+    if (!rate && (/^[、：→]| \/|攻撃回数/.test(open) || (/素手/.test(open) && /まと/.test(name)))) continue; // nobody writes these
+    const text = `DB +1D4\n${name}${rate}${open}${dice}${close}${behind}`, [commands, db] = damageOf(text);
+    const want = [...(rate ? [`CCB<=50 【${label}】`] : []), `${roll} 【${label}ダメージ】`, ...(/回避/.test(behind) ? ["CCB<=40 【回避】"] : [])].join("\n");
+    n++;
+    if (commands.replace("ダメージ（素手）】", "ダメージ】") !== want || db !== "+1D4") wrong.push(JSON.stringify(text) + " => " + JSON.stringify(commands));
+  }
+  assert.ok(n > 10000 && !wrong.length, `${wrong.length} of ${n}, like ${wrong.slice(0, 5).join("\n")}`);
+});
+
+test("memo: damages that are nobody's, weapons, and dice that are left over", () => {
+  const FIST = "CCB<=50 【こぶし】\n1D3{DB} 【こぶしダメージ】";
+  for (const [t, ...want] of [
+    // the rate behind the dice, dice without DB, several attacks
+    ["こぶし 1D3+DB 50%", FIST, "+0", ""],
+    ["噛みつく 40%\n2D6", "CCB<=40 【噛みつく】\n2D6 【噛みつくダメージ】", "", ""],
+    ["こぶし 50% 1D3+DB・蹴り 40% 1D6+DB", FIST + "\nCCB<=40 【蹴り】\n1D6{DB} 【蹴りダメージ】", "+0", ""],
+    ["まとわりつく 45。ダメージは 1D6+DB。", "CCB<=45 【まとわりつく】\n1D6{DB} 【まとわりつくダメージ】", "+0", ""],
+    // no rate: only the damage
+    ["かぎ爪 1D6+DB", "1D6{DB} 【かぎ爪ダメージ】", "+0", ""],
+    ["かぎ爪\nダメージ 1D6+DB", "1D6{DB} 【かぎ爪ダメージ】", "+0", ""],
+    ["こぶしダメージ 1D3", "1D3 【こぶしダメージ】", "", ""],
+    // not one of 回避, 芸術 or HP
+    ["回避 40%\nダメージ 1D3+DB", "CCB<=40 【回避】\n1D3{DB} 【ダメージ】", "+0", ""],
+    ["こぶし 50%、目星 60\nダメージ 1D3+DB", "CCB<=50 【こぶし】\n1D3{DB} 【こぶしダメージ】\nCCB<=60 【目星】", "+0", ""],
+    ["〈芸術：ギター〉 35%\nダメージ 1D3+DB", "CCB<=35 【芸術：ギター】\n1D3{DB} 【ダメージ】", "+0", ""],
+    ["製作：料理 35%\nダメージ 1D3+DB", "CCB<=35 【製作 料理】\n1D3{DB} 【ダメージ】", "+0", ""],
+    ["HP ダメージ 1D6", "1D6 【ダメージ】", "", ""],
+    ["命中すると 1D6+DB のダメージ。夜にだけ現れる。", "1D6{DB} 【ダメージ】", "+0", ""],
+    // in remarks and behind spells
+    ["呪文：〈支配〉\nこぶし 50% 1D3+DB\n回避 40", FIST + "\nCCB<=40 【回避】", "+0", ""],
+    ["備考：触手 1D6+DB", "1D6{DB} 【触手ダメージ】", "+0", ""],
+    // weapons listed apart
+    ["武器：\n日本刀 1D10+DB、ナイフ 1D4+DB", "1D10{DB} 【日本刀ダメージ】\n1D4{DB} 【ナイフダメージ】", "+0", ""],
+    ["武器：\n日本刀\n射程：タッチ\nダメージ：1D10+DB\n回避 40", "CCB<=40 【回避】\n1D10{DB} 【日本刀ダメージ】", "+0", ""],
+    ["日本刀 45%\n武器：\n日本刀 1D10+DB", "CCB<=45 【日本刀】\n1D10{DB} 【日本刀ダメージ】", "+0", ""],
+    ["武器：\n日本刀 1D10+DB。\n逃げる探索者を追いかける。1D6ターンで止まる。\n手下 1D6 人", "1D10{DB} 【日本刀ダメージ】", "+0", ""],
+    // a damage for each distance is no division, and neither is the radius
+    ...["ショットガン 50% 4D6/2D6/1D6", "ショットガン 50%（4D6／2D6／1D6）", "ショットガン 50%\nダメージ：4D6 / 2D6 / 1D6", "ショットガン 4D6/2D6/1D6 50%"]
+      .map(t => [t, "CCB<=50 【ショットガン】\n4D6 【ショットガンダメージ】\n2D6 【ショットガンダメージ】\n1D6 【ショットガンダメージ】", "", ""]),
+    ["ダイナマイト 40% 5D6/2m", "CCB<=40 【ダイナマイト】\n5D6 【ダイナマイトダメージ】", "", ""],
+    ["正気度喪失：0/1D6\nこぶし 50% 1D3+DB", FIST, "+0", ""], // about those who see it
+    // the value of DB: behind other words, in brackets, told with the damage
+    ["装甲なし DB +1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["HP 9　装甲なし　DB+1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["呪文：なし\nDB値：+1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["SIZ 14（DB+1D4）\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["D.B. +1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["DB\n+1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["こぶし 50% 1D3+DB（+1D4）", FIST, "+1D4", ""],
+    ["こぶし 50% 1D3+DB(+1)", FIST, "+1", ""],
+    // half of it
+    ...["DB/2", "1/2DB", "半DB", "DBの半分"].map(half => ["弓 40% 1D6+" + half, "CCB<=40 【弓】\n1D6{DB}/2 【弓ダメージ】", "+0", ""]),
+    // the scenario wrote the roll, but not the damage
+    ["こぶし 50% 1D3+DB\nCCB<=50 【こぶし】", "1D3{DB} 【こぶしダメージ】\nCCB<=50 【こぶし】", "+0", ""],
+    ["こぶし 50% 1D3+DB\nCCB<=50 【こぶし】\n1D3+1D4 【ダメージ】", "CCB<=50 【こぶし】\n1D3+1D4 【ダメージ】", "", ""],
+    // what is left over is shown, not dropped and not glued to a number
+    ["HP 9 1D6", "", "", "⚠1D6"],
+    ["こぶし 50% 1D3 1D6", "CCB<=50 【こぶし】\n1D3 【こぶしダメージ】", "", "⚠1D6"],
+    ["こぶし 50% 1D6 2", "CCB<=50 【こぶし】\n1D6 【こぶしダメージ】", "", "⚠2"],
+  ]) assert.deepStrictEqual(damageOf(t), want, t);
+  // words in front of a label we know are no part of it
+  const sum = t => { const c = P.parseMemo("番犬\n" + t).chars[0]; return c.status.concat(c.params).map(x => `${x.label} ${x.value}`).join(); };
+  for (const [t, want] of [["年齢：41歳 STR 13", "年齢 41,STR 13"], ["男性 HP 12", "HP 12"], ["装甲なし／HP 9/9", "HP 9"], ["通常 HP 12 / 変身後 HP 30", "HP 12"], ["変身後 HP 30\nHP 12", "HP 12"], ["会社員 HP 12", "HP 12"]]) assert.strictEqual(sum(t), want, t);
+  // chosen to be a parameter: the damage stays
+  const chosen = P.parseMemo("番犬\nかぎ爪 45 1D6", { roll: "ccb", labels: { [P.key("かぎ爪")]: "param" } }).chars[0];
+  assert.deepStrictEqual([chosen.params, chosen.commands], [[{ label: "かぎ爪", value: "45" }], "1D6 【かぎ爪ダメージ】"]);
+});
+
+test("memo: long texts do not hold the page up", () => {
+  const start = Date.now();
+  for (const t of ["暗がりから音もなく現れる".repeat(2000), "STR/".repeat(1000) + " 1/2", "The hound bites ".repeat(500) + "1D6+DB"]) P.parseMemo("番犬\n" + t);
+  assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`); // some 0.2 s; it was minutes with (a+)+ in the wrong place
+});
+
 test("table: the DB in the palette", () => {
   const t = 'DB\tチャットパレット\nA\t1D4\t1D3+DB【こぶし！】\nB\tなし\t１Ｄ３ ＋ ＤＢ 【こぶし】\nC\t\t"CCB<=50 【こぶし】\n1D3+{DB} 【こぶし】"\nD\t1D4\t1D3 【こぶし】';
   const { chars, warnings } = P.parse("名前\t" + t);
