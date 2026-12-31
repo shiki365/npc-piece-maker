@@ -24,6 +24,19 @@
   const text = v => String(v == null ? "" : v);
   const own = (value, common) => (value == null ? common : value);
 
+  // CCFOLIA's dice (BCDice) are read up to the first space: CCB<=45【しっぽ】 rolls nothing, CCB<=45 【しっぽ】 does.
+  // spaced() puts the space in where a line has none. Other names than 【】 count only behind a target: 1d6匹 is no roll.
+  const DICE = /^\s*s?(?:CCB?(?![a-z])|\d*d\d|\d+dm|(?:RES|CBR)B?\()/i;
+  const TARGET = /<=|^\s*s?(?:RES|CBR)/i;
+  const NAME = /(?![ -~])[\p{L}\p{Ps}]/u; // a letter or an opening bracket, but not of the dice themselves
+  function spaced(line) {
+    const half = line.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)); // CCFOLIA reads them alike
+    const dice = /^\s*(?:\{[^{}]*\}|[!-[\]-z|~])*/.exec(half)[0], next = half[dice.length] || "";
+    if (!DICE.test(dice) || !(/【/.test(next) || (TARGET.test(dice) && NAME.test(next)))) return line;
+    const end = dice.replace(/[^0-9a-z)\]}]+$/i, "").length; // CCB<=45(しっぽ): in front of the bracket
+    return line.slice(0, end) + " " + line.slice(end);
+  }
+
   function data(c, opts) {
     const o = opts || {};
     const d = { name: text(c.name), initiative: finite(c.initiative) };
@@ -44,7 +57,7 @@
     if (own(c.hideStatus, o.hideStatus)) d.hideStatus = true;
     if (c.color && c.color.toLowerCase() !== COLOR) d.color = c.color;
     const commands = [c.commands, o.commonCommands].map(text).filter(s => s.trim()).join("\n");
-    if (commands) d.commands = commands;
+    if (commands) d.commands = commands.split("\n").map(spaced).join("\n");
     return d;
   }
 

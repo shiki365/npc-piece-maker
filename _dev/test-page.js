@@ -151,6 +151,12 @@ const parts = {
     await page.click("#labelsRow > summary");
     await page.selectOption('#labels select[aria-label*="警戒値"]', "ignore");
     ok("the list of labels does the same", !/警戒値/.test(await text("#sheet")));
+    const before = await page.inputValue("#memo");
+    await type("#memo", "番犬\nHP 9\nCCB<=45【しっぽ】\n1d3【しっぽのダメージ】");
+    await page.click("#chars tr:nth-child(1) td.copy button");
+    same("dice glued to a name get their space, in the sheet and in the copy", [(await text("#sheet .palette")).split("\n"), (await clip()).data.commands.split("\n")],
+      Array(2).fill(["CCB<=45 【しっぽ】", "1d3 【しっぽのダメージ】"]));
+    await type("#memo", before);
 
     await page.click("#confirmChars");
     same("確定 keeps the pieces and empties the box", [await names(), await page.inputValue("#memo"), await page.evaluate(() => document.activeElement.id)], [["番犬", "影A", "影B"], "", "memo"]);

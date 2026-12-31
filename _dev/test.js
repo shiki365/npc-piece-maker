@@ -265,6 +265,26 @@ test("piece: what all pieces share, and what one of them sets for itself", () =>
   assert.deepStrictEqual([b.width, b.secret, b.hideStatus, b.commands], [8, undefined, undefined, "1d100 【ダイス】"]);
 });
 
+test("piece: a dice line always has a space in front of the name, or CCFOLIA rolls nothing", () => {
+  const out = (commands, opts) => N.data({ name: "A", commands }, opts).commands;
+  const glued = [
+    ["CCB<=45", "【しっぽ】"], ["1d3", "【しっぽのダメージ】"], ["sCCB<=40", "【しっぽ】"], ["CC(2)<=60", "【目星】"], ["1d100<=50", "【目星】"], ["RESB(12-8)", "【対抗】"],
+    ["CCB<={近接戦闘(格闘)}", "【近接戦闘(格闘)】"], ["1d3+1{DB}", "【しっぽ】 毒があれば 1d6"], ["ＣＣＢ＜＝４５", "【しっぽ】"],
+    ["CCB<=45", "しっぽ"], ["CCB<=45", "(しっぽ)"], ["CC<=60", "〈目星〉"], ["CCB<=(45+10)/2", "꼬리"],
+  ];
+  for (const [dice, name] of glued) assert.strictEqual(out(dice + name), dice + " " + name);
+  // the rest is left as it was written: lines with a space, choice (needs none), commands of other kinds, and what is said
+  const fine = ["CCB<=45 【しっぽ】", "CCB<=45　【しっぽ】", "1d3\\n【しっぽ】", "CCB<=45", "choice[右,左]【道】", ":HP-1", "@笑顔", "1d6匹の群れで現れる", "HP<=5になったら逃げる", "CCB<=50−10【回避】", "【噛みつく】ぞ", "止まれ！"];
+  for (const line of fine) assert.strictEqual(out(line), line);
+  // whichever way it came in, and in what all pieces share
+  const memo = P.parseMemo("番犬\nHP 9\n目星 60\nCCB<=45【しっぽ】 1d3【しっぽのダメージ】\nパレット: CCB<=80【追跡】\n台詞: 1d6匹いる").chars[0];
+  assert.strictEqual(out(memo.commands), "CCB<=60 【目星】\nCCB<=45 【しっぽ】\n1d3 【しっぽのダメージ】\nCCB<=80 【追跡】\n1d6匹いる");
+  const [row] = P.parse('名前\tチャットパレット\n番犬\t"CCB<=45【しっぽ】\n1d3【しっぽのダメージ】"').chars;
+  assert.strictEqual(out(row.commands, { commonCommands: "s1d100【秘密】\n:HP-" }), "CCB<=45 【しっぽ】\n1d3 【しっぽのダメージ】\ns1d100 【秘密】\n:HP-");
+  const [piece] = P.parsePieces(JSON.stringify({ kind: "character", data: { name: "A", commands: "CCB<=50【目星】\nCCB<=30 【回避】" } }));
+  assert.strictEqual(out(piece.commands), "CCB<=50 【目星】\nCCB<=30 【回避】");
+});
+
 test("piece: written and read back, nothing is lost", () => {
   for (const lang of Object.keys(S)) {
     for (const c of P.parseMemo(S[lang].memo).chars) {
