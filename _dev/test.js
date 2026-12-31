@@ -261,12 +261,28 @@ test("memo: damages that are nobody's, weapons, and dice that are left over", ()
     ["DB\n+1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
     ["こぶし 50% 1D3+DB（+1D4）", FIST, "+1D4", ""],
     ["こぶし 50% 1D3+DB(+1)", FIST, "+1", ""],
-    // half of it
+    ["平均ダメージ・ボーナス：＋1D4\nこぶし 50% 1D3+DB", FIST, "+1D4", ""],
+    ["こぶし 50% 1D3（＋DB）", FIST, "+0", ""],
+    // the damage is the DB alone, but not a DB with a value, DB無効 or the head of a table
+    ...["触手 80% ダメージ DB", "触手 80%(40/16)、ダメージ：ＤＢ", "触手 80%（DB）", "触手 80%\nダメージ：ダメージ・ボーナス", "触手 80% DB、射程 タッチ", "武器：触手 80％、ダメージ db"]
+      .map(t => [t, "CCB<=80 【触手】\n{DB} 【触手ダメージ】", "+0", ""]),
+    ["触手 80% ダメージ DB（2D6）、回避 40", "CCB<=80 【触手】\n{DB} 【触手ダメージ】\nCCB<=40 【回避】", "+2D6", ""],
+    ["触手 80%、ダメージ\nDB、回避 40", "CCB<=80 【触手】\n{DB} 【触手ダメージ】\nCCB<=40 【回避】", "+0", ""],
+    ["触手 80% ダメージ DB\n2 回まで攻撃できる。", "CCB<=80 【触手】\n{DB} 【触手ダメージ】", "+0", ""],
+    ["触手 80% ダメージ 半DB", "CCB<=80 【触手】\n{DB}/2 【触手ダメージ】", "+0", ""],
+    ["触手 80% DB +1D4", "CCB<=80 【触手】", "+1D4", ""],
+    ["触手 80% DB無効", "CCB<=80 【触手】", "", ""],
+    ["武器 成功率 ダメージ DB\nこぶし 50% 1D3+DB", FIST, "+0", ""],
+    // half of it, twice of it
+    ["こぶし 50% 1D6+2DB", "CCB<=50 【こぶし】\n1D6{DB}*2 【こぶしダメージ】", "+0", ""],
     ...["DB/2", "1/2DB", "半DB", "DBの半分"].map(half => ["弓 40% 1D6+" + half, "CCB<=40 【弓】\n1D6{DB}/2 【弓ダメージ】", "+0", ""]),
     // the scenario wrote the roll, but not the damage
     ["こぶし 50% 1D3+DB\nCCB<=50 【こぶし】", "1D3{DB} 【こぶしダメージ】\nCCB<=50 【こぶし】", "+0", ""],
     ["こぶし 50% 1D3+DB\nCCB<=50 【こぶし】\n1D3+1D4 【ダメージ】", "CCB<=50 【こぶし】\n1D3+1D4 【ダメージ】", "", ""],
-    // what is left over is shown, not dropped and not glued to a number
+    // another damage of the same attack
+    ["こぶし 50% 1D3+DB、もしくは 1D6+DB（棍棒）", FIST + "\n1D6{DB} 【こぶしダメージ（棍棒）】", "+0", ""],
+    // what is left over is shown, not dropped, not glued to a number and no skill
+    ["こぶし 50% ダメージ 5", "CCB<=50 【こぶし】", "", "⚠ダメージ 5"],
     ["HP 9 1D6", "", "", "⚠1D6"],
     ["こぶし 50% 1D3 1D6", "CCB<=50 【こぶし】\n1D3 【こぶしダメージ】", "", "⚠1D6"],
     ["こぶし 50% 1D6 2", "CCB<=50 【こぶし】\n1D6 【こぶしダメージ】", "", "⚠2"],
@@ -277,6 +293,15 @@ test("memo: damages that are nobody's, weapons, and dice that are left over", ()
   // chosen to be a parameter: the damage stays
   const chosen = P.parseMemo("番犬\nかぎ爪 45 1D6", { roll: "ccb", labels: { [P.key("かぎ爪")]: "param" } }).chars[0];
   assert.deepStrictEqual([chosen.params, chosen.commands], [[{ label: "かぎ爪", value: "45" }], "1D6 【かぎ爪ダメージ】"]);
+});
+
+test("memo: a damage that is the DB alone shows as such, in the source and in the memo", () => {
+  const c = P.parseMemo("番犬\n触手 80% ダメージ DB\n暗い所では、触手 40% ダメージ DB。音に寄ってくる。", { roll: "ccb", proseToMemo: true }).chars[0];
+  assert.ok(!/0D0/.test(JSON.stringify(c)), JSON.stringify(c));
+  assert.deepStrictEqual(c.source[1].read, ["触手 80（ダメージ DB）"]);
+  // DB chosen to be nothing: its value goes into the damage
+  const labels = { [P.key("DB")]: "ignore" }, of = t => P.parseMemo("番犬\n" + t, { roll: "ccb", labels }).chars[0].commands.split("\n").pop();
+  assert.deepStrictEqual([of("DB +1D4\n触手 80% ダメージ DB"), of("触手 80% ダメージ DB")], ["+1D4 【触手ダメージ】", "+0 【触手ダメージ】"]);
 });
 
 test("memo: long texts do not hold the page up", () => {
