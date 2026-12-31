@@ -249,6 +249,7 @@ I18n.add("en", {
   "{who}: {lines} 行目に読めなかった数字があります。「ラベル 数字」（例: 目星 60）の形にすると読めます。": "{who}: line(s) {lines} have numbers that could not be read. Write them as \"label number\" (e.g. Spot Hidden 60).",
   "{who}: {label} が {n} 回出てきます。何体ぶんかがつながっているときは、NPC の間に空行を入れてください。": "{who}: {label} appears {n} times. If several NPCs ran together, put a blank line between them.",
   "{who}: 数値を読み取れませんでした。": "{who}: no numbers could be read.",
+  "{who}: ダメージに使う DB の値が見つからないので、+0 にしました。分かるときは書き足してください（例: DB +1d4）。": "{who}: no value was found for the DB used in the damage, so it was set to +0. Add it if you know it (e.g. DB +1d4).",
   "{line} 行目「{name}」は {max} 体までにしました。": "\"{name}\" at line {line} was limited to {max} pieces.",
   "自動": "Auto",
   "ダーク": "Dark",

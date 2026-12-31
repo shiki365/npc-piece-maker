@@ -108,6 +108,63 @@
     if (dex && number(dex.value) != null) c.initiative = number(dex.value);
   }
 
+  // "番犬、黒い影 ほか 3 件"
+  const listText = (names, max) => names.slice(0, max).join(tr("、")) + (names.length > max ? tr(" ほか {n} 件", { n: names.length - max }) : "");
+
+  // ---- DB, the damage bonus
+  //
+  // 1D3+DB is not rolled: letters are no dice. CCFOLIA puts the values of a piece into {label} before it rolls, so the
+  // damage refers to the DB of the piece: 1D3{DB}. The value brings its sign. A piece without a DB gets +0.
+
+  // What differs between writers in one shape (NFKC is done).
+  // In what is rolled: 1D3 + ダメージボーナス -> 1D3+DB , {ダメボ} -> {DB}
+  const joinDb = s => s
+    .replace(/((?:\d*d\d+|\d+)(?:\s*[+\-*]\s*(?:\d*d\d+|\d+))*)\s*\+\s*(?:DB(?!\w)|ダメージ・?ボーナス|ダメボ)/gi,
+      (all, roll) => /d/i.test(roll) ? roll.replace(/\s+/g, "") + "+DB" : all)
+    .replace(/\{\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*\}/gi, "{DB}");
+  // Everywhere else too: 1D3{DB} -> 1D3+DB , DB(ダメージボーナス) -> DB , DB(+1D4) -> DB +1D4 , DB:−1D4 and DB ± 0 -> DB:-1D4
+  // and DB +0 , DB:- -> DB なし
+  const tidyDb = s => joinDb(s)
+    .replace(/([\d)])\s*\+?\s*\{DB\}/g, "$1+DB")
+    .replace(/(DB|ダメージ・?ボーナス|ダメボ)\s*\(\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*\)/gi, "$1")
+    .replace(/(^|[^+])(DB|ダメージ・?ボーナス|ダメボ)\s*\(\s*([^()\s]*\d)\s*\)/gi, "$1$2 $3")
+    .replace(/(^|[^+])(DB|ダメージ・?ボーナス|ダメボ)(\s*[:=]?\s*)([+±]\s*|[-‐-–−])(?=\d)/gi,
+      (all, before, name, between, sign) => before + name + between + (/[+±]/.test(sign) ? "+" : "-"))
+    .replace(/(^|[^+])(DB|ダメージ・?ボーナス|ダメボ)\s*[:=]?\s*(?:無し?|none|[-‐-―−─ー]+)(?=$|[\s、,/|;)])(?!\s*[+-]?\d)/gi, `$1$2 ${W.none}`);
+  const DB_GIVEN = /^(?:DB|ダメージ・?ボーナス|ダメボ)\s*[:=]?\s*[+\-]?\d/i;
+  // "DB なし" of the piece. Behind dice or in brackets it is about a weapon: 拳銃 1D10、DBなし
+  const saysNoDb = s => /^(?:(?!\dd\d).)*?(?:DB|ボーナス|ダメボ)\s*[:=]?\s*なし/i.test(s.replace(/\([^()]*\)/g, " "));
+
+  // 1d4 -> +1d4 , ±0 -> +0 , なし -> +0 , +1d4(+1) -> +1d4 (the build)
+  function normDb(v) {
+    const t = String(v).normalize("NFKC").replace(/\s+/g, "").replace(/^±/, "+").replace(/^[‐-–−]/, "-").replace(/(?:\([+\-]?|[+\-])\d+\)$/, "");
+    return /^(?:なし|無し?|none|[-―─ー]+)$/i.test(t) ? "+0" : /^[+\-]/.test(t) ? t : "+" + t;
+  }
+
+  // 1D3+DB 【こぶし】 -> 1D3{DB} 【こぶし】: only what is rolled. The name stays as it was written, with a space in front.
+  const ROLLED = /^(?:(?:x|rep|repeat)\d+\s+)?s?[+\-]?[\dd(][\dd+\-*/()]*$/i;
+  function bindDb(line, ref) {
+    const at = line.indexOf(LB), head = tidyDb((at < 0 ? line : line.slice(0, at)).normalize("NFKC"));
+    const m = /^\s*(.*?)\+DB(?!\w)/i.exec(head);
+    if (!m || !ROLLED.test(m[1])) return line;
+    const rest = head.slice(m[0].length) + (at < 0 ? "" : line.slice(at));
+    const more = /^(?:[+\-*/<>=()\d]|d(?=\d)|\{[^{}]*\})*/i.exec(rest)[0].replace(/[^\d)}]+$/, ""); // 1D3+DB+1 , (1D3+DB)*2
+    return m[1] + ref + more + rest.slice(more.length).replace(/^(?=\S)/, " ");
+  }
+
+  // db: { label, value: null when nothing tells it, param: false when it is not to be a parameter }
+  // -> { lines, missing: the damage needs a DB that nothing told }
+  function withDb(c, lines, db) {
+    const ref = `{${db.label}}`, bound = lines.map(t => bindDb(t, ref));
+    if (!bound.some(t => t.includes(ref))) return { lines: bound, missing: false };
+    if (!db.param) return { lines: bound.map(t => t.split(ref).join(db.value || "")), missing: false };
+    const p = c.params.find(x => x.label === db.label), value = db.value || "+0";
+    if (p) p.value = value; else c.params.push({ label: db.label, value });
+    return { lines: bound, missing: db.value == null };
+  }
+  const missingDb = names => tr("{who}: ダメージに使う DB の値が見つからないので、+0 にしました。分かるときは書き足してください（例: DB +1d4）。", { who: listText(names, 6) });
+  const isDb = k => CANON.has(k) && CANON.get(k).label === "DB";
+
   function columnsOf(rows, overrides) {
     const head = rows[0].cells;
     const over = overrides || {};
@@ -139,8 +196,8 @@
       columns[0].kind = "name";
       warnings.push(tr("名前の列が見つからなかったので、1 列目を名前にしました（1 行目は見出しとして読んでいます）。"));
     }
-    const firstName = columns.find(c => c.kind === "name");
-    const chars = [];
+    const firstName = columns.find(c => c.kind === "name"), dbColumn = columns.find(c => isDb(key(c.label)));
+    const chars = [], noDb = [];
     for (const row of rows.slice(1)) {
       const c = {
         line: row.line, name: "", memo: "", initiative: null, externalUrl: "", commands: "", color: "", size: null,
@@ -186,9 +243,16 @@
           case "param": c.params.push({ label: col.label, value: cell }); break;
         }
       }
+      const told = dbColumn ? (row.cells[dbColumn.index] || "").trim() : "";
+      const { lines, missing } = withDb(c, c.commands.split("\n"), {
+        label: dbColumn ? dbColumn.label : "DB", value: told ? normDb(told) : null, param: !dbColumn || dbColumn.kind === "param",
+      });
+      c.commands = lines.join("\n");
+      if (missing) noDb.push(c.name || tr("{line} 行目からの NPC", { line: c.line }));
       dexAsInitiative(c);
       chars.push(c);
     }
+    if (noDb.length) warnings.push(missingDb(noDb));
     return { columns, chars, warnings };
   }
 
@@ -284,6 +348,7 @@
   const DICE_START = /^[+\-]?\d*[dD]\d+/;
   const DICE = /^[+\-]?(?:\d*[dD]\d+|\d+)(?:[+\-*/](?:\d*[dD]\d+|\d+|DB|db|\{DB\}))*/;
   const DAMAGE_WORD = /^(?:の?ダメージ|威力|dmg|ダメ)$/i;
+  const DB_GLUED = /^(DB|ダメージ・?ボーナス|ダメボ)([+\-]\d.*)$/i;
   const DAMAGE_IN = /ダメージ\s*[:：]?\s*([+\-]?\d*[dD]\d+(?:\s*[+\-]\s*(?:\d*[dD]\d+|\d+|DB))*)/i; // ダメージ: 1D10 + DB, inside other text
 
   // NFKC, then everything that differs between writers is made one shape. -> { text, prot }
@@ -299,8 +364,8 @@
     s = s.replace(/\b([A-Z])\s+([A-Z]{2})\b/g, (all, a, b) => JOINABLE.has(a + b) ? a + b : all); // D EX
     s = s.replace(/(^|[^\d])(\d(?: \d)+)(?!\d)/g, (all, pre, d) => pre + d.replace(/ /g, ""));      // 7 5
     s = s.replace(/\s*\(\s*[\d\s/]*\)?/g, " ");                     // 12(60) 60(30/12) (1 0 : the other edition
-    // paired labels: STR/DEX 60/50 , STR / CON | 80 / 65
-    s = s.replace(/((?:[A-Za-z]{2,4}|[^\s\d,/:=|]{1,6})(?:\s*\/\s*(?:[A-Za-z]{2,4}|[^\s\d,/:=|]{1,6}))+)\s*[:=|]?\s*([+\-]?\d+(?:\s*\/\s*[+\-]?\d+)+)/g,
+    // paired labels: STR/DEX 60/50 , STR / CON | 80 / 65 , DB/ビルド +1D4/1
+    s = s.replace(/((?:[A-Za-z]{2,4}|[^\s\d,/:=|]{1,6})(?:\s*\/\s*(?:[A-Za-z]{2,4}|[^\s\d,/:=|]{1,6}))+)\s*[:=|]?\s*([+\-]?\d+(?:[dD]\d+)?(?:\s*\/\s*[+\-]?\d+(?:[dD]\d+)?)+)/g,
       (all, labels, values) => {
         const ls = labels.split(/\s*\/\s*/), vs = values.split(/\s*\/\s*/);
         return ls.length === vs.length ? ls.map((l, i) => `${l} ${vs[i]}`).join(" , ") : all;
@@ -360,6 +425,9 @@
         return { items, leftover, stopped: true };
       }
       if (word === W.none && label.length) { label = []; continue; }            // 装甲なし
+      // DB+1D4: a label and its value. Right behind a skill it may be the damage (こぶし 50 DB+1D3): shown as not read
+      const glued = !label.length && DB_GLUED.exec(t);
+      if (glued && (!last || tokens[i - 1] === "," || CANON.has(key(last.label)))) { tokens.splice(i--, 1, glued[1], glued[2]); continue; }
       if (label.length && NUM.test(t)) {
         const [a, b] = t.split("/");
         const item = { label: restore(label.join(" ")).trim(), value: parseFloat(a), max: b == null ? null : parseFloat(b), raw: a, damage: "", note: "" };
@@ -424,9 +492,8 @@
   // 「いらっしゃい」「また来たのかい」: each of them is a line of its own
   const speeches = text => /^(?:「[^「」]*」\s*){2,}$/.test(text) ? text.match(/「[^「」]*」/g) : [text];
 
-  const normDb = v => { const t = String(v).trim(); return /^[+\-]/.test(t) ? t : t === "0" ? "+0" : "+" + t; };
-
-  function readBlock(rows, o, labelsOut, hints) {
+  // hints, noDb: the messages, and the NPCs whose DB nothing tells, are added to these
+  function readBlock(rows, o, labelsOut, hints, noDb) {
     const lines = joinLines(rows);
     const c = {
       line: rows[0].line, name: "", memo: "", initiative: null, externalUrl: "", commands: "", color: "", size: null,
@@ -436,6 +503,7 @@
     const weaponDamage = new Map();
     const times = new Map(); // how often HP, STR ... are given: more than once when several NPCs are joined
     let count = 1, section = "stats", weapon = "", lastSkill = null;
+    let oneSkillAt = -1, db = null, without = false; // the last line with just one skill, the value of DB, "DB なし"
     // read: what came out of the line, keys: the label each of them came from (to choose its kind again)
     const source = (l, state, read, keys) => c.source.push({ line: l.line, text: l.raw.join("\n"), state, read: read || [], keys: keys || [] });
 
@@ -490,16 +558,24 @@
         return;
       }
       if (section === "text" || /^[#※]/.test(text)) { prose.push(text); source(l, "skip"); return; }
+      const plain = text; // for the memo, as it was written
+      text = tidyDb(text);
+      if (saysNoDb(text)) without = true;
+      // the damage of the skill above: 1d6のダメージ, or 1D3+DB and nothing else when that line has one skill
+      const whole = DICE.exec(text);
+      const damageLine = DICE_START.test(text) && lastSkill && !lastSkill.damage && !/【/.test(text)
+        && (/ダメージ|威力/.test(text) || (oneSkillAt === idx - 1 && /DB/i.test(text) && whole[0] === text));
       // commands written in the scenario: CCB<=45 しっぽ / sCCB<=40 【キック】 sCCB<=35 【回避】 1d6 【…】
-      const damageLine = DICE_START.test(text) && /ダメージ|威力/.test(text) && lastSkill && !lastSkill.damage && !/【/.test(text);
       if (section === "palette" || (!damageLine && (COMMAND.test(text) || /<=/.test(text)))) {
-        const cmds = text.split(/\s+(?=s?(?:CCB?|RESB?|CBRB?)\s*(?:<=|\()|s?\d*[dD]\d+\s*[【[(])/i)
-          .map(t => t.trim()).filter(Boolean).map(t => /【/.test(t) ? t : t.replace(/^(\S+)\s+(.+)$/, `$1 ${LB}$2${RB}`));
+        const [, times, all] = /^((?:(?:x|rep|repeat)\d+\s+)?)(.*)$/i.exec(joinDb(plain)); // x2 1d6 【…】 is one roll
+        const cmds = all.split(/\s+(?=s?(?:CCB?|RESB?|CBRB?)\s*(?:<=|\()|s?\d*[dD]\d+(?:[+\-*/](?:\d*d?\d+|DB)|[+\-*/]?\{DB\})*\s*[【[(])/i)
+          .map(t => t.trim()).filter(Boolean).map(t => /【/.test(t) ? t : t.replace(/^(\S+)\s+(.+)$/, `$1 ${LB}$2${RB}`))
+          .map((t, i) => bindDb(i ? t : times + t, "{DB}"));
         explicit.push(...cmds);
         source(l, "read", cmds.map(t => tr("パレット: {command}", { command: t })));
         return;
       }
-      if (damageLine || /^(?:もしくは|または|or)\s*\d*[dD]\d+/i.test(text)) {   // 1d6のダメージ (on its own line)
+      if (damageLine || (lastSkill && /^(?:もしくは|または|or)\s*\d*[dD]\d+/i.test(text))) { // 1d6のダメージ (on its own line)
         const alt = !damageLine;
         const p = prepare(text.replace(/^(?:もしくは|または|or)\s*/i, ""));
         const [tok, ...rest] = p.text.split(" ");
@@ -521,7 +597,7 @@
         } else source(l, "skip");
         return;
       }
-      if (section === "weapons" && !/%|％/.test(l.text)) {                     // 杖 / ダメージ1D6 ＋ DB、長さ…
+      if (section === "weapons" && !/%|％/.test(l.text) && !DB_GIVEN.test(text)) { // 杖 / ダメージ1D6 ＋ DB、長さ…
         const m = DAMAGE_IN.exec(text);
         if (m && weapon) { weaponDamage.set(baseKey(weapon), m[1].replace(/\s+/g, "")); source(l, "read", [tr("{label}のダメージ {damage}", { label: weapon, damage: m[1].replace(/\s+/g, "") })]); }
         else if (!m) { weapon = text.replace(/[〈《<【〔「『〉》>】〕」』]/g, "").replace(/\s+/g, "").trim(); source(l, "read", [tr("武器: {name}", { name: weapon })]); }
@@ -530,11 +606,11 @@
       }
       const p = prepare(text);
       const firstWord = restoreWith(p.prot)(p.text.split(" ")[0] || "");
-      if (PROSE.test(p.text.replace(/[-]/g, "")) && !CANON.has(key(firstWord))) { prose.push(text); source(l, "skip"); return; }
+      if (PROSE.test(p.text.replace(/[-]/g, "")) && !CANON.has(key(firstWord))) { prose.push(plain); source(l, "skip"); return; }
       const { items, leftover, stopped } = readItems(p.text, p.prot);
       // what follows a spell is its description, not data that was missed
       if (stopped) prose.push(leftover.pop());
-      const read = [], keys = [];
+      const read = [], keys = [], before = skills.length;
       for (const it of items) {
         const k = key(it.label), known = CANON.get(k);
         const auto = known ? known.kind : it.value == null ? "param" : it.max != null ? "status" : /[点値数]$/.test(it.label) ? "status" : "skill";
@@ -545,6 +621,7 @@
         entry.count++;
         labelsOut.set(k, entry);
         keys.push(k);   // one for each read.push() below
+        if (label === "DB") db = normDb(it.raw);
         if (kind === "ignore") { read.push(tr("（使わない）{label}", { label })); continue; }
         if (kind === "initiative") { c.initiative = it.value; read.push(tr("イニシアチブ {value}", { value: it.value })); continue; }
         if (known && kind !== "skill") times.set(label, (times.get(label) || 0) + 1);
@@ -554,8 +631,7 @@
           if (at >= 0) c.status[at] = s; else c.status.push(s);
           read.push(`${label} ${s.value}${s.max !== s.value ? "/" + s.max : ""}`);
         } else if (kind === "param") {
-          let value = it.value == null || /^[+\-]/.test(it.raw) ? it.raw : String(it.value);
-          if (label === "DB") value = normDb(value);
+          const value = label === "DB" ? db : it.value == null || /^[+\-]/.test(it.raw) ? it.raw : String(it.value);
           const at = c.params.findIndex(x => x.label === label);
           if (at >= 0) c.params[at].value = value; else c.params.push({ label, value });
           read.push(`${label} ${value}`);
@@ -566,9 +642,10 @@
           read.push(`${label} ${s.value}` + (s.damage ? tr("（ダメージ {damage}）", { damage: s.damage }) : ""));
         }
       }
+      if (skills.length === before + 1) oneSkillAt = idx;
       const unread = leftover.filter(hasDigit);
       source(l, !items.length && !unread.length ? "skip" : unread.length ? (items.length ? "partial" : "unread") : "read", read.concat(unread.map(t => `⚠${t}`)), keys); // ⚠ marks what was not read
-      if (!items.length && !unread.length) prose.push(text);
+      if (!items.length && !unread.length) prose.push(plain);
     });
 
     // weapons listed apart: 日本刀 90% + 武器: 日本刀 / ダメージ1D10+DB
@@ -578,11 +655,9 @@
     c.edition = editionOf(rows.map(r => r.text).join("\n"), abilities, skills);
     let prefix = o.roll in ROLLS && o.roll !== "auto" ? ROLLS[o.roll] : c.edition === 7 ? ROLLS.cc : ROLLS.ccb;
     if (prefix && o.secretRoll) prefix = "s" + prefix;
-    const hasDb = c.params.some(p => p.label === "DB");
-    const dmg = d => hasDb ? d.replace(/\+\s*DB\b/gi, "{DB}") : d;
-    // what the scenario already wrote as commands is not written twice
+    // what the scenario already wrote as commands is not written twice (1D3 【こぶし】 is the damage: the skill is still to come)
     const written = new Set();
-    for (const t of explicit) { const m = /【([^】]+)】/.exec(t); if (m) written.add(key(m[1])); }
+    for (const t of explicit) { const m = /【([^】]+)】/.exec(t); if (m && (/<=/.test(t) || !/^s?\d*d(?!100\b)\d/i.test(t))) written.add(key(m[1])); }
     // 【かぎ爪ダメージ】 / 【かぎ爪ダメージ（拘束）】, in the page's language
     const damageLabel = (label, note) => note ? tr("{label}ダメージ（{note}）", { label, note }) : tr("{label}ダメージ", { label });
     const palette = [];
@@ -590,14 +665,18 @@
       if (written.has(key(s.label))) continue;
       if (prefix) palette.push(`${prefix}${s.value} ${LB}${s.label}${RB}`);
       else c.params.push({ label: s.label, value: String(s.value) });
-      if (s.damage) palette.push(`${dmg(s.damage)} ${LB}${damageLabel(s.label, s.note)}${RB}`);
-      for (const a of s.alts || []) palette.push(`${dmg(a.damage)} ${LB}${damageLabel(s.label, a.note)}${RB}`);
+      if (s.damage) palette.push(`${s.damage} ${LB}${damageLabel(s.label, s.note)}${RB}`);
+      for (const a of s.alts || []) palette.push(`${a.damage} ${LB}${damageLabel(s.label, a.note)}${RB}`);
     }
-    c.commands = palette.concat(explicit, speech).join("\n");
+    // chosen to be something else than a parameter: the value itself goes into the damage
+    const param = !Object.keys(o.labels || {}).some(k => isDb(k) && o.labels[k] !== "param") || c.params.some(p => p.label === "DB");
+    const { lines: rolls, missing } = withDb(c, palette.concat(explicit), { label: "DB", value: db == null && without ? "+0" : db, param });
+    c.commands = rolls.concat(speech).join("\n");
     c.memo = memo.concat(o.proseToMemo ? prose : []).join("\n");
     c.count = count;
 
     const who = c.name || tr("{line} 行目からの NPC", { line: c.line });
+    if (missing) noDb.push(who);
     const missed = c.source.filter(s => s.state === "partial" || s.state === "unread").map(s => s.line);
     if (missed.length) hints.push(tr("{who}: {lines} 行目に読めなかった数字があります。「ラベル 数字」（例: 目星 60）の形にすると読めます。", { who, lines: missed.slice(0, 4).join(", ") }));
     const [again, n] = [...times].reduce((most, x) => x[1] > most[1] ? x : most, ["", 1]);
@@ -617,7 +696,7 @@
    */
   function parseMemo(text, opts) {
     const o = Object.assign({ roll: "auto" }, opts || {});
-    const warnings = [], chars = [], labels = new Map();
+    const warnings = [], chars = [], labels = new Map(), noDb = [];
     const blocks = [];
     let rows = [];
     String(text || "").replace(/\r\n?/g, "\n").split("\n").forEach((raw, i) => {
@@ -626,13 +705,14 @@
     });
     if (rows.length) blocks.push(rows);
     for (const b of blocks) {
-      const c = readBlock(b, o, labels, warnings);
+      const c = readBlock(b, o, labels, warnings, noDb);
       let n = c.count;
       delete c.count;
       if (n > MAX_COPIES) { warnings.push(tr("{line} 行目「{name}」は {max} 体までにしました。", { line: c.line, name: c.name, max: MAX_COPIES })); n = MAX_COPIES; }
       if (n <= 1) { chars.push(c); continue; }
       for (let i = 0; i < n; i++) chars.push(Object.assign(JSON.parse(JSON.stringify(c)), { name: numbered(c.name, suffix(i, n, o.suffix)) }));
     }
+    if (noDb.length) warnings.push(missingDb(noDb));
     return { columns: [], chars, warnings, labels: [...labels.values()] };
   }
 
@@ -710,5 +790,5 @@
     }));
   }
 
-  root.NpcParse = { parse, parseMemo, gaps, parsePieces, split, delimiterOf, splitFaces, numbered, key, KINDS, number, ROLLS };
+  root.NpcParse = { parse, parseMemo, gaps, parsePieces, split, delimiterOf, splitFaces, numbered, listText, key, KINDS, number, ROLLS };
 })(typeof window !== "undefined" ? window : globalThis);

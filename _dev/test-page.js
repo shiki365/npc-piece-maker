@@ -177,6 +177,22 @@ const parts = {
     await close();
   },
 
+  // 1D3+DB is not rolled as it is: the damage refers to the DB of the piece
+  async damage() {
+    const { page, ok, same, text, clip, type, close } = await open("the DB in the damage");
+    await type("#memo", "番犬\nHP 9\nこぶし 50\n1D3+DB");
+    ok("a DB that the text does not tell is +0, and the page says so", /番犬: .*DB の値が見つからない.*\+0/.test(await text("#warnings")), await text("#warnings"));
+    await page.click("#copyPiece");
+    const copied = (await clip()).data;
+    same("and the damage can be rolled", [copied.commands, copied.params], ["CCB<=50 【こぶし】\n1D3{DB} 【こぶしダメージ】", [{ label: "DB", value: "+0" }]]);
+    await type("#memo", "番犬\nHP 9 DB+1D4\nこぶし 50\n1D3+DB");
+    same("written later, it takes the place", [await page.isVisible("#warnings"), /DB\s*\+1D4/.test(await text("#sheet"))], [false, true]);
+    await page.click("#sourceRows .chip:has-text('DB +1D4')");
+    await page.selectOption("#sourceRows select", "ignore");
+    same("without the parameter, the value itself goes in", (await text("#sheet .palette")).split("\n"), ["CCB<=50 【こぶし】", "1D3+1D4 【こぶしダメージ】"]);
+    await close();
+  },
+
   // NPCs copied from a scenario one after another, without a thought for blank lines
   async pasting() {
     const A = "古書店の店主\nHP 12 DEX 8\n目星 60", B = "【館の番犬】\nHP：9　DEX：14\n〈噛みつく〉55％（ダメージ1D6）", C = "黒い影 ×3\nHP 20 DEX 16", D = "踊り子\nHP 9";
@@ -423,6 +439,7 @@ async function language(lang, first) {
   await page.click("#copyPiece");
   await page.click("#edDelete");
   await page.click("#undo");
+  await type("#memo", "Hound\nHP 9\n50 1d3+DB\nClaw 50 1d3+DB");
   await page.check('input[name="mode"][value="table"]');
   await page.click("#fillSample");
   same("nothing left untranslated", [(await clip()).data.name, await page.evaluate(() => [...I18n.missing])], [first, []]);

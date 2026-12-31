@@ -122,7 +122,7 @@ test("memo: notations that differ between writers", () => {
   assert.deepStrictEqual(P.parseMemo("X\n〈回避〉60％\n3 匹で現れる").chars[0].source.map(s => [s.line, s.state]), [[1, "name"], [2, "read"], [3, "unread"]]);
   // weapons listed apart, and lines that are not data
   const w = one("日本刀 90%\n武器:\n日本刀\nダメージ1D10 + DB、耐久力20\n呪文:\n旧き印(基本P.280)\n年齢は30代。好物は甘いもの。");
-  assert.deepStrictEqual([w.commands, w.status.length], ["CCB<=90 【日本刀】\n1D10+DB 【日本刀ダメージ】", 0]);
+  assert.deepStrictEqual([w.commands, w.status.length], ["CCB<=90 【日本刀】\n1D10{DB} 【日本刀ダメージ】", 0]);
   // a ready-made palette is kept, and its skills are not written twice
   assert.strictEqual(one("キック 40 回避 35\n【ココフォリア用チャパレ】\nsCCB<=40 【キック】 sCCB<=35 【回避】 1d6 【キック】").commands, "sCCB<=40 【キック】\nsCCB<=35 【回避】\n1d6 【キック】");
   assert.strictEqual(one("CCB<=45 しっぽ\n1d8 しっぽ威力").commands, "CCB<=45 【しっぽ】\n1d8 【しっぽ威力】");
@@ -151,6 +151,58 @@ test("memo: names, editions, secret rolls, label choices, hints", () => {
   assert.ok(h.some(w => /2 回出てきます/.test(w)), "two NPCs joined");
   assert.ok(h.some(w => /名前がありません/.test(w)), "no name");
   assert.ok(P.parseMemo("番犬\nHP 9 MP 7\n黒い影\nHP 20\n踊り子\nHP 9").warnings.some(w => /番犬: HP が 3 回出てきます/.test(w)), "three NPCs without STR joined");
+});
+
+// 1D3+DB is not rolled as it is: the damage refers to the DB of the piece, which is there then, with a sign.
+test("memo: the DB in the damage, however it is written", () => {
+  const read = (t, o) => P.parseMemo("番犬\n" + t, Object.assign({ roll: "ccb" }, o));
+  const of = (t, o) => { const { chars: [c], warnings } = read(t, o); return [c.commands, c.params.map(p => p.label + p.value).join(), warnings.length]; };
+  const FIST = "CCB<=50 【こぶし】\n1D3{DB} 【こぶしダメージ】";
+  // the value of DB
+  for (const [given, value] of [["DB +1D4", "+1D4"], ["DB 1D4", "+1D4"], ["DB0", "+0"], ["DB+1D4", "+1D4"], ["DB±0", "+0"], ["DB ± 0", "+0"], ["DB: + 1D4", "+1D4"], ["DB-1", "-1"],
+    ["DB：−1D4", "-1D4"], ["DB（+1D4）", "+1D4"], ["DB +1D4（+1）", "+1D4"], ["DB（ダメージボーナス）：+1D4", "+1D4"], ["ダメージ・ボーナス(DB)：＋1D4", "+1D4"], ["ダメージボーナス −1", "-1"], ["ダメボ+1D4", "+1D4"],
+    // told that there is none
+    ["DB なし", "+0"], ["DB：無し", "+0"], ["DB：-", "+0"], ["DB：ー", "+0"], ["ダメージボーナス：なし", "+0"]]) assert.deepStrictEqual(of(`HP 9 ${given}\nこぶし 50% 1D3+DB`), [FIST, "DB" + value, 0], given);
+  assert.deepStrictEqual(of("DB／ビルド +1D4／1\nこぶし 50% 1D3+DB"), [FIST, "DB+1D4,BLD1", 0]);
+  assert.deepStrictEqual(of("DB:- BLD:0 STR 13\nこぶし 50% 1D3+DB"), [FIST, "BLD0,STR13,DB+0", 0]);
+  assert.deepStrictEqual(of("武器:\nこぶし 50% 1D3+DB\nDB +1D4"), [FIST, "DB+1D4", 0]);
+  // not told: +0, and one message for all of them. What is said about a gun is not about the NPC
+  const three = P.parseMemo("A ×2\nこぶし 50 1D3+DB\n\nB\n拳銃 45% 1D10（DBなし）\nこぶし 50 1D3+DB\n\nC\nDB 0\nこぶし 50 1D3+DB\n\nD\nこぶし 50 1D3");
+  assert.deepStrictEqual(three.chars.map(c => c.params.map(p => p.label + p.value).join()), ["DB+0", "DB+0", "DB+0", "DB+0", ""]);
+  assert.ok(three.warnings.length === 1 && /^A、B: .*DB.*\+0/.test(three.warnings[0]), three.warnings.join());
+  assert.deepStrictEqual(of("拳銃 45% 1D10（DBなし）\nこぶし 50% 1D3+DB\nDB +1D4").slice(1), ["DB+1D4", 0]);
+  // the damage
+  for (const t of ["1D3+DB", "1D3 ＋ ＤＢ", "1D3+db", "1D3+{DB}", "1D3{DB}", "1D3+ダメージボーナス", "（ダメージ 1D3 + DB）", "\n1D3+DB", "\n1D3 + DB", "\n1D3+DBのダメージ"])
+    assert.deepStrictEqual(of(`DB +1D4\nこぶし 50% ${t}`), [FIST, "DB+1D4", 0], t);
+  assert.strictEqual(of("DB 0\nこぶし 50% 1D3+1+DB\n蹴り 40%\n1D6 + DB\nもしくは 1D8+DB")[0], "CCB<=50 【こぶし】\n1D3+1{DB} 【こぶしダメージ】\nCCB<=40 【蹴り】\n1D6{DB} 【蹴りダメージ】\n1D8{DB} 【蹴りダメージ】");
+  assert.strictEqual(of("DB 0\nこぶし 50% 蹴り 40%\n1D3+DB")[0], "CCB<=50 【こぶし】\nCCB<=40 【蹴り】\n1D3{DB}"); // whose it is, nobody can tell
+  // written as commands: the check of the skill stays, a repeated roll stays one line, nothing is glued to the roll
+  assert.strictEqual(of("DB 0\nこぶし 50%\n1D3+DB【こぶし】")[0], "CCB<=50 【こぶし】\n1D3{DB} 【こぶし】");
+  assert.strictEqual(of("幸運 55\n1d100 【幸運】")[0], "1d100 【幸運】"); // a check without a target is one too
+  assert.strictEqual(of("DB 0\nCCB<=50 【こぶし】 1D3+DB 【こぶしダメージ】\n1D6 + DB 蹴り")[0], FIST + "\n1D6{DB} 【蹴り】");
+  assert.strictEqual(of("DB 0 STR 5\n【チャットパレット】\nx2 1D3+DB 【連打】\nx2 1D3+1 【連打】\n1D3+{DB}+{STR} 【怪力】\n1D3+DB（こぶし）\n1D3+DBのダメージ\nこぶしは1D3+DBだ")[0],
+    "x2 1D3{DB} 【連打】\nx2 1D3+1 【連打】\n1D3{DB}+{STR} 【怪力】\n1D3{DB} (こぶし)\n1D3{DB} のダメージ\nこぶしは1D3+DBだ");
+  assert.strictEqual(of("パレット: 1D3+DB 【こぶし】")[0], "1D3{DB} 【こぶし】");
+  assert.doesNotThrow(() => read("もしくは1D6+DB\nHP 9"));
+  // chosen not to be a parameter: the value itself goes in
+  for (const kind of ["ignore", "status"]) assert.strictEqual(of("DB 1D4\nこぶし 50% 1D3+DB", { labels: { [P.key("DB")]: kind } })[0], "CCB<=50 【こぶし】\n1D3+1D4 【こぶしダメージ】");
+  // left as it was written: what is said, the memo, and a DB that no damage needs
+  const said = read("HP 9\nメモ: 1D3 + DB、DB−1\n台詞: 1D3+DB だ！").chars[0];
+  assert.deepStrictEqual([said.commands, said.memo, said.params], ["1D3+DB だ！", "1D3 + DB、DB−1", []]);
+  // DB+1D3 behind a skill may be its damage: not taken for the DB
+  const other = read("HP 9 DB +1D4\nこぶし 50% DB+1D3").chars[0];
+  assert.deepStrictEqual([other.params[0].value, other.source[2].state], ["+1D4", "partial"]);
+});
+
+test("table: the DB in the palette", () => {
+  const t = 'DB\tチャットパレット\nA\t1D4\t1D3+DB【こぶし！】\nB\tなし\t１Ｄ３ ＋ ＤＢ 【こぶし】\nC\t\t"CCB<=50 【こぶし】\n1D3+{DB} 【こぶし】"\nD\t1D4\t1D3 【こぶし】';
+  const { chars, warnings } = P.parse("名前\t" + t);
+  assert.deepStrictEqual(chars.map(c => c.commands), ["1D3{DB} 【こぶし！】", "1D3{DB} 【こぶし】", "CCB<=50 【こぶし】\n1D3{DB} 【こぶし】", "1D3 【こぶし】"]);
+  assert.deepStrictEqual(chars.map(c => c.params.map(p => p.label + p.value).join()), ["DB+1D4", "DB+0", "DB+0", "DB1D4"]); // the last one is not used: as it was written
+  assert.ok(warnings.length === 1 && /^C: .*DB/.test(warnings[0]), warnings.join());
+  assert.strictEqual(P.parse("名前\t" + t, { DB: "ignore" }).chars[0].commands, "1D3+1D4 【こぶし！】");
+  const [named] = P.parse("名前\tダメージボーナス\tチャットパレット\nA\t1D4\t1D3+DB 【こぶし】").chars;
+  assert.deepStrictEqual([named.commands, named.params], ["1D3{ダメージボーナス} 【こぶし】", [{ label: "ダメージボーナス", value: "+1D4" }]]);
 });
 
 // One NPC pasted next to another (written here, in different ways): gaps() gives the missing blank line.

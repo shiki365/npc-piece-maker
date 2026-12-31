@@ -210,7 +210,7 @@
     return b;
   }
 
-  const listText = (names, max) => names.slice(0, max).join(t("、")) + (names.length > max ? t(" ほか {n} 件", { n: names.length - max }) : "");
+  const listText = P.listText;
   const secretOf = c => c.secret == null ? state.opts.secret : c.secret;
   const hideOf = c => c.hideStatus == null ? state.opts.hideStatus : c.hideStatus;
 
