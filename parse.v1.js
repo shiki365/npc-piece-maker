@@ -148,8 +148,10 @@
   const DB_ALONE = new RegExp(`(${/(?:ダメージ|威力|dmg|damage|ダメ)[はが]?\s*[:=]?\s*[(\[]?\s*|%\s*(?:\([\d\s\/]*\)\s*)?[\s、,:(]*/.source})(?:(${HALF_DB})|${DB_NAME}${/\s*(?:のみ|だけ)?/.source})`
     + /(?=\s*(?:$|[、,。|;)]|\+\s*[^\d\s]|の?\s*ダメージ|[*×x]\s*\d|\(\s*[+\-]?\d[^()\s]*\s*\))|\s+(?!なし|無)[^\s\d+\-±:=(、,。]+\s*:?\s*\d)/.source, "gi");
   const TABLE_HEAD = /^(?=.*(?:成功率|命中率|技能値|射程|攻撃回数|装弾|耐久))[^\d]*$/; // 武器 成功率 ダメージ DB
+  const fewSpaces = s => s.replace(/\s{3,}/g, "  "); // thousands of them would be slow. 7 5 is one number (a PDF), 7  5 is not
   // A line of the scenario. 平均ダメージ・ボーナス:+1D4 -> ダメージ・ボーナス:+1D4 , 1D6 DB -> 1D6+DB
-  const tidyLine = s => tidyDb(s
+  const tidyLine = s => tidyDb(fewSpaces(s)
+    .replace(SPEC_IN_BRACKETS, " $1 ")                                                     // 【射程】15m
     .replace(/平均\s*([^\s\d:+\-(]+)/g, (all, label) => CANON.has(key(label)) ? label : all)
     .replace(DB_ALONE, (all, before, half) => TABLE_HEAD.test(s) ? all : `${before}${ALONE}+DB${half ? "/2" : ""}`)
     .replace(/(d\d+(?:\s*[+\-]\s*\d+)*)\s+(?:DB|ダメージ・?ボーナス|ダメボ)(?=\s*(?:$|[、,。)]))/gi, "$1+DB"));
@@ -381,13 +383,57 @@
   const DB_NOTE = /^\(\s*(?:DB|ダメージ・?ボーナス|ダメボ)\s*[:=]?\s*([+\-]?\d[^\s()]*)\s*\)$/i; // STR 13 SIZ 14(DB+1D4)
   const ASIDE = /(?:なし|無し?|歳|才|点|cm|kg|m|男性?|女性?)$/i;                   // no name of an attack: 装甲なし DB+1D4
   const LIMIT = /^(?:最大|最高|上限|初期|開始|元|max(?:imum)?)[の値]?$|.(?:後|時|中|形態|状態)$/i; // 最大 HP and 変身後 HP are not HP
+  // What is told about a weapon: 射程 15m , 故障 98-00 , 装弾数 6 発 , 射程 タッチ. None of it is rolled. The word has to end there (範囲攻撃 is
+  // an attack), and a loose one has to begin there too (移動距離). 耐久力 is one of them, or the HP of the NPC: see weaponHp()
+  const TIGHT = /(?:基本|有効|最大|最小|最長)?射程(?:距離|範囲)?|故障(?:\s*(?:ナンバー?|番号|No\.?|[率値]))?|(?:装弾|装填|残弾|弾)数|装弾|(?:1\s*(?:R|ラウンド|ターン)\s*(?:の|あたりの?)?\s*)?攻撃回数/.source;
+  const LOOSE = /(?:爆発|効果|有効|攻撃|影響|感知)?(?:範囲|半径)|距離|長さ|全長|刃渡り|重さ|重量|(?:使用|発射|連射)?回数|連射数/.source;
+  const IN_WORD = /[ぁ-ゖァ-ヺー一-鿿々]/;
+  const WORD_END = /(?=は?\s*(?:$|[^ぁ-ゖァ-ヺー一-鿿々])|約|タッチ|接触|なし|無)/.source;
+  const ABOUT_WORDS = `(?:${TIGHT}|${LOOSE}|${/耐久[力値度]?/.source})${WORD_END}`, ABOUT = new RegExp("^" + ABOUT_WORDS, "i");
+  const ABOUT_ALONE = new RegExp(`^${ABOUT_WORDS}\\s*(?:\\([^()]*\\))?$`, "i"); // not 射程 視界 ビーム 40
+  const LOOSE_ONLY = new RegExp(`^(?:${LOOSE})$`);
+  // A unit belongs to the number right in front of it, and has to end there: not 射程 15 回避 40 , 15 人類学 40 , 15 ミリタリー 40
+  const NO_WORD = /(?=[^ぁ-ゖァ-ヺー一-鿿々]|$)/.source, LIMITS = `${/(?:以内|以上|以下|まで|程度|前後|ほど)/.source}(?=${/[のにをがでは]?/.source}${NO_WORD})`;
+  const ENDS = `(?=${LIMITS}|${/の/.source}|${NO_WORD})`, LATIN_UNIT = /(?:[cmk]?m|k?g)(?![a-z])/.source;
+  const UNIT = `(?:${LATIN_UNIT}|${/(?:メートル|センチ(?:メートル)?|ミリ(?:メートル)?|キロ(?:メートル|グラム)?|グラム|ヤード|フィート|マス)/.source}${ENDS})`;
+  const COUNTER = `${/[回発本枚個人体]/.source}${ENDS}`;
+  const AMOUNT = `\\d+(?:\\.\\d+)?(?!\\.?\\d|\\s*d\\d|${/(?:R|ラウンド|T|ターン)/.source}(?![a-z]))(?:${UNIT}|${COUNTER}|\\s+(?:${UNIT}|${COUNTER})${NO_WORD})?`;
+  const TOLD = `(?:(?:${/約|最大|最長/.source})?\\s*${AMOUNT}(?:\\s*${/[\/~〜+\-‐-–−]/.source}\\s*${AMOUNT})*(?:${LIMITS})?`      // 15/30/45m , 98-00
+    + `|(?:STR|CON|SIZ|DEX|POW|INT|${/投擲/.source})(?:\\s*${/[\/÷×x*+]/.source}\\s*${AMOUNT}|${/の?半分/.source}|\\s*${UNIT}|(?![a-z]|\\s*[:=]?\\s*\\d))` // DEX/5m , STRm
+    + `|${/(?:タッチ|接触|近接|至近(?:距離)?|[近中遠]距離|視界内?|視認|無限|不明|なし|無し?|[-―ー—–−]+(?!\s*\d))(?![ぁ-ゖァ-ヺー一-鿿々])/.source})`;
+  const SPEC = new RegExp(`(${TIGHT}|${LOOSE})${WORD_END}(?:\\s*[:=])?\\s*${/は?/.source}\\s*(${TOLD})(${/\s*(?:・|(?:圏?[内外])?の(?=\s*[ぁ-ゖァ-ヺー一-鿿々]))/.source})?`, "gi"); // 射程 5m の触手
+  // 1R2回攻撃 , 1ラウンドに2回まで , 2回/R , 貫通○
+  const PER = /(?:\d{1,2}|毎|各)\s*(?:R|ラウンド|T|ターン|日|分|時間|戦闘|シナリオ)\s*(?:に|で|につき|あたり|毎に|ごとに|中に?)?\s*(?:最大|最高|合計)?\s*\d+(?!\.?\d|\s*d\d)\s*(?:回(?![避復数])|発(?![見明砲射])|連射)/.source
+    + /(?:の|まで|ずつ)?(?:攻撃|射撃|発射|行動|発砲|使用)?(?:が?可能|が?可|できる|まで|する)?(?![ァ-ヺー一-鿿々])/.source;
+  const PIERCING = /貫通\s*[:=]?\s*(?:[○×〇◯✕]|可能?|不可|有り?|無し?|あり|なし)(?![ぁ-ゖァ-ヺー一-鿿々])/.source;
+  const OFTEN = new RegExp(`\\([^()]*\\)|(^|[^\\d])(?:(?:${PER}|${/\d+\s*(?:回|発)\s*\/\s*1?\s*(?:R|ラウンド|T|ターン)(?![a-z])/.source}|${PIERCING})(?:\\s*${/・/.source}\\s*)?)+`, "gi");
+  // They are dropped, but not in brackets, which may be a part of a name, and not when they are the name: 1R2回攻撃 50% 1D6
+  const dropOften = s => s.replace(/(攻撃回数\s*[:=]?\s*\d+)\s*\(\d+\)/g, "$1")          // 1(3)
+    .replace(/(d\d+(?:\s*[+\-]\s*(?:\d+|DB))*)\s*\/\s*(?=\d+(?:[RT](?![a-z])|ラウンド|ターン|回(?![避復数])|発(?![見明砲射])))/gi, "$1 , ") // 1D10+DB/1R2回
+    .replace(/(d\d+\S* , \d+\s*[回発](?:攻撃|射撃)?)(?=\s+[^\s\d、,。/|])/gi, "$1 , ") // 1D10/2回 回避 40
+    .replace(OFTEN, (all, pre, at, whole) => {
+      if (pre == null) return all;
+      const front = whole.slice(0, at) + pre, behind = whole.slice(at + all.length), valued = /^\s*\d+\s*(?:%|\d*d\d)/i.test(behind);
+      if (valued || (/^\s*\d+\s*(?:$|[、,。\/|])/.test(behind) && /(?:^|[、,。\/|])[^\p{L}\p{N}]*$/u.test(front))) return /\p{L}[^\p{L}\p{N}%]*$/u.test(front) ? pre + " " : all; // かぎ爪 1R2回 50%
+      return pre.replace(/・/, "") + " , ";
+    });
+  const UNIT_IN_NAME = new RegExp(`(\\p{L}\\s*)(\\d+(?:\\.\\d+)?${LATIN_UNIT}${/[ぁ-ゖァ-ヺー一-鿿々]*/.source})(?=\\s+\\d{1,3}\\s*(?:%|\\d*[dD]\\d))`, "gu"); // ナイフ 30cm 50%
+  const UNIT_GLUED = new RegExp(`(\\p{L}[:=]?\\s*\\d+(?:\\.\\d+)?(?:${LATIN_UNIT}(?=${/[ぁ-ゖァ-ヺー一-鿿々]/.source})|${UNIT}(?=[\\uE100-\\uF8FF])))`
+    + `(?:${LIMITS})?${/(?:[のにをがでは](?=[ァ-ヺー一-鿿々\s]))?/.source}`, "gu"); // 身長170cm体重60kg , 移動 9m(泳ぎ 6m)
+  const DOT_BEHIND = new RegExp(`(\\d(?:${UNIT}|${COUNTER})(?:${LIMITS})?)${/\s*・\s*/.source}`, "g"); // 移動 9m・回避 40
+  const PER_TIME = new RegExp(`(\\d\\s*${UNIT})\\s*\\/\\s*1?\\s*${/(?:R|ラウンド|T|ターン|h|s|秒|分|時間?)(?![a-zぁ-ゖァ-ヺー一-鿿々])/.source}`, "gi"); // 8m/R
+  const UNIT_ONLY = new RegExp(`^${UNIT}(?:${LIMITS})?$`), NO_NAME = new RegExp(`^[\\d.\\s]+(?:${UNIT}|${COUNTER})?$`, "i"); // 9 m 回避 40 , 15 m 26
+  const SPEC_IN_BRACKETS = new RegExp(`${/[〈《<【〔[「『]/.source}\\s*(${TIGHT}|${LOOSE}|${/耐久[力値度]?/.source})\\s*${/[〉》>】〕\]」』]/.source}(?=\\s*[:=]?\\s*${TOLD})`, "gi");
+  const OUTSIDE = /(?![^()]*\))/.source, ABOUT_NEXT = new RegExp(`${/(?:\s+|\s*・\s*)/.source}(?=${ABOUT_WORDS})${OUTSIDE}`, "gi"); // not in brackets
+  const HANDS = /(?:貫通|[両片]手(?:持ち|用)?)(?![ぁ-ゖァ-ヺー一-鿿々])/.source, HANDS_ONLY = new RegExp(`^${HANDS}$`); // about a weapon, without a value
+  const WEAPON_HP = "武器の耐久力"; // what it is called when it is not the HP of the NPC
   // A damage inside other text: ダメージ: 1D10 + DB / with a DB, which nothing else has: (素手 1D3+DB) / alone in brackets: (1D3) (1D6、貫通)
   const DICE_TEXT = /[+\-]?\d*d\d+(?:\s*[+\-*]\s*(?:\d*d\d+|\d+|DB(?:\/2)?))*/.source;
   const DICE_EACH = `${DICE_TEXT}(?:\\s*\\/\\s*(?=\\d*d\\d)${DICE_TEXT})*`; // 4D6/2D6/1D6
   const DAMAGE_IN = new RegExp(/(?:ダメージ|威力|dmg|damage|ダメ)[はが]?\s*[:=]?\s*/.source + `(${DICE_EACH})`, "i");
   const DICE_DB = /([+\-]?\d*d\d+(?:\s*[+\-*]\s*(?:\d*d\d+|\d+))*\s*\+\s*DB(?:\/2)?(?:\s*[+\-*]\s*(?:\d*d\d+|\d+))*)/i;
   const EVERY_DICE_DB = new RegExp(DICE_DB.source, "gi");
-  const DICE_ALONE = new RegExp(/^\(\s*(?!\d*d100)/.source + `(${DICE_EACH})` + /\s*(?:[、,;].*)?\)$/.source, "i");
+  const DICE_ALONE = new RegExp(/^\(\s*(?!\d*d100)/.source + `(${DICE_EACH})\\s*(?:(?:${/[、,;|・]|\/(?!\s*\d)/.source}|(?=${ABOUT_WORDS}|${HANDS})).*)?\\)$`, "i");
   const DICE_ANY = new RegExp(`(${DICE_EACH})`, "i");
   const NO_DAMAGE = new RegExp(`${DICE_TEXT}${/\s*(?:[人体匹枚個回歳日分]|時間|ターン|ラウンド)/.source}|${/[はがをに数]\s*:?\s*\d*d\d|報酬|回復|再生|喪失|減少|正気度/.source}`, "i"); // 手下 1D6 人
   // こぶし(50%) 1D3+DB -> こぶし 50% 1D3+DB , こぶし 1D3+DB 50% -> こぶし 50% 1D3+DB
@@ -402,13 +448,13 @@
   const BRACKETS = /[〈《<【〔[「『〉》>】〕\]」』]/g;
   // Whose is a damage that stands apart? Not one of HP, 回避, 目星 or 射程
   const FIGHTING = /^(?:キック|組み付き|こぶし|パンチ|頭突き|投擲|拳銃|サブマシンガン|ショットガン|マシンガン|ライフル|近接戦闘|射撃|爆破|砲術)/;
-  const ABOUT_WORDS = /(?:(?:基本)?射程|距離|範囲|故障|装弾|耐久|攻撃回数|長さ|重さ)/.source, ABOUT = new RegExp("^" + ABOUT_WORDS); // about the weapon above
   const hurts = label => !CANON.has(key(label)) && !ABOUT.test(label) && (!SKILLS.has(baseKey(label.split(/[\s:：]/, 1)[0])) || FIGHTING.test(label)); // 芸術：ギター
 
   // What a label becomes when the user does not choose: { label, value, max, damage }
   const kindOf = it => {
     const known = CANON.get(key(it.label));
     if (known) return known.kind;
+    if (it.about || it.unit || ABOUT_ALONE.test(it.label)) return /(?:数|装弾)$/.test(it.label) ? "status" : "ignore"; // 射程 15m , 身長 170cm
     if (it.value == null) return it.damage ? "skill" : "param";
     return it.max != null || /[点値数]$/.test(it.label) ? "status" : "skill";
   };
@@ -416,18 +462,20 @@
   // NFKC, then everything that differs between writers is made one shape. -> { text, prot }
   function prepare(line) {
     const prot = [];
-    const keep = (text, paren) => String.fromCharCode(PROT + prot.push({ text, paren }) - 1);
-    let s = line.normalize("NFKC").replace(/±/g, "+").replace(/(d\d+(?:\s*[+\-]\s*\d+)?)\s*\/\s*(\d+\s*(?:m(?![a-z])|メートル|ヤード))/gi, "$1($2)") // 5D6/2m
+    const keep = (text, paren, about) => String.fromCharCode(PROT + prot.push({ text, paren, about }) - 1);
+    let s = fewSpaces(line.normalize("NFKC")).replace(/±/g, "+").replace(/(d\d+(?:\s*[+\-]\s*\d+)?)\s*\/\s*(\d+\s*(?:m(?![a-z])|メートル|ヤード))/gi, "$1($2)") // 5D6/2m
       .replace(/(d\d+(?:\s*[+\-]\s*\d+)?)\s*\/\s*(?=\d*d\d)/gi, "$1/");                       // 4D6 / 2D6 / 1D6
     // labels in brackets: 〈回避〉 《芸術:ギター》 【かみつく】 <キック> 〔呪文:深淵の息〕
     s = s.replace(/[〈《<【〔[「『]([^〈《<【〔[「『〉》>】〕\]」』]{1,40})[〉》>】〕\]」』]/g, (all, t) => DICE_ALONE.test(`(${t})`) ? ` (${t.trim()}) ` : ` ${keep(t.trim(), false)} `);
-    s = s.replace(/([\d%)]|DB|のダメージ)\s*・\s*(?=\D)/gi, "$1 , ");                         // 1D3+DB・かぎ爪 45%
+    s = s.replace(PER_TIME, "$1").replace(/([\d%)]|DB|のダメージ)\s*・\s*(?=\D)/gi, "$1 , ").replace(DOT_BEHIND, "$1 , ")                           // 1D3+DB・かぎ爪 45%
+      .replace(/(^|[\s,、・])(?:(?:貫通|[両片]手(?:持ち|用)?)\s*・\s*)+(?=([^\s\d:=、,。()%]+))/g, (all, pre, name) => hurts(restoreWith(prot)(name)) ? all : pre + " , "); // 両手・回避 40
     // brackets that belong to a label: 芸術(魔術) 射撃(32口径拳銃) ; notes: (絶命時に発動する) ; a damage: かぎ爪(1D6+DB) 50%(1D3)
     s = s.replace(/\(([^()]*[^\d\s/()%.+\-][^()]*)\)/g, (all, t, at, whole) => {
       const front = whole.slice(0, at), apart = RATED.test(front) || (damageIn(all) && (!front.trim() || SAYS_DAMAGE.test(all)));
       return apart ? ` ${keep(all, true)} ` : keep(all, true);
     });
     s = s.replace(/((?:DB|DB\/2|d\d+)\s*)\(([+\-]\d+)\)/gi, (all, before, n) => before + keep(`(${n})`, true)); // 1D3+DB(+1)
+    s = s.replace(OFTEN, (all, pre) => pre == null ? all : `${pre} ${keep(all.slice(pre.length).trim(), false)} `); // 1R2回攻撃 50%
     s = rateFirst(s);
     s = s.replace(/※(?:\s*\d+(?!\d*d\d))?/gi, " ");                                         // 99%※2
     s = s.replace(/\b([A-Z])\s+([A-Z]{2})\b/g, (all, a, b) => JOINABLE.has(a + b) ? a + b : all); // D EX
@@ -439,8 +487,13 @@
     s = s.replace(/([^\s\d,/:=|]{0,5}[^\s\d,/:=|+\-](?:\s*\/\s*[^\s\d,/:=|]{0,5}[^\s\d,/:=|+\-])+)\s*[:=|]?\s*([+\-]?\d+(?:[dD]\d+)?(?:\s*\/\s*[+\-]?\d+(?:[dD]\d+)?)+)/g,
       (all, labels, values) => {
         const ls = labels.split(/\s*\/\s*/), vs = values.split(/\s*\/\s*/);
-        return ls.length === vs.length && !ASIDE.test(ls[0]) ? ls.map((l, i) => `${l} ${vs[i]}`).join(" , ") : all;
+        return ls.length === vs.length && !ASIDE.test(ls[0]) && ls[0][0] !== "+" ? ls.map((l, i) => `${l} ${vs[i]}`).join(" , ") : all;
       });
+    // about the weapon: one piece each
+    s = s.replace(ABOUT_NEXT, gap => /\S/.test(gap) ? " , " : gap).replace(SPEC, (all, name, raw, dot, at, whole) => {
+      const taken = CANON.has(key(name)) || (LOOSE_ONLY.test(name) && IN_WORD.test(whole[at - 1] || "")) || (!/率$/.test(name) && /^\s*%/.test(whole.substr(at + all.length, 9)));
+      return taken ? all : ` ${keep(all, false, { label: name.replace(/^1\s*[^攻]+/, ""), raw: raw.trim() })} ${dot ? ", " : ""}`;
+    }).replace(UNIT_IN_NAME, (all, front, t) => front + keep(t, false) + " ").replace(UNIT_GLUED, "$1 ");
     s = s.replace(/(成功率|成功値|技能値|確率)/g, " ").replace(/%/g, " ").replace(/(^|\s)\/(?=\s*\d*d\d)/gi, "$1 , ");
     for (let i = 0; i < 3; i++) s = s.replace(/(\d*[dD]\d+)\s*([+\-])\s*(?=\d|DB\b|db\b)/g, "$1$2");  // 1D10 + DB
     s = s.replace(/[、,|;]/g, " , ").replace(/\s*(。)\s*/g, " $1 ").replace(/[→⇒]/g, " ");
@@ -479,22 +532,29 @@
 
   // -> { items: [{ label, value, max, raw, damage, note }], leftover: [text], stopped }
   // An item with a damage and no value: an attack whose success rate is not told. Without a label: nothing tells whose it is.
-  // above: the skill on a line above that waits for its damage, given: does the NPC have this value already?
-  function readItems(text, prot, above, given) {
+  // above: the skill on a line above that waits for its damage, given: does the NPC have this value already?, open: see weaponHp()
+  function readItems(text, prot, above, given, open) {
     const restore = restoreWith(prot);
     const tokens = text.split(" ").filter(Boolean);
     const isNote = t => t.length === 1 && t.charCodeAt(0) >= PROT && prot[t.charCodeAt(0) - PROT] && prot[t.charCodeAt(0) - PROT].paren;
+    const aboutOf = t => t.length === 1 && prot[t.charCodeAt(0) - PROT] && prot[t.charCodeAt(0) - PROT].about;
     const wordOf = t => restore(t).replace(MARKS, "");
     const items = [], leftover = [];
     let label = [], last = null, owner = above || null; // the item before, and the last one that can have a damage
+    let apart = true;                                   // does the label begin behind a comma?
     const flush = () => { if (label.length) leftover.push(restore(label.join(" "))); label = []; };
     // The label in front of a value, without bullets and dashes. What stands before a label we know is no part of it:
     // 41 歳 STR 13 , 装甲なし DB +1D4 (but 通常 HP 12 / 変身後 HP 30: the second is no HP)
     const named = () => {
       const from = j => CANON.get(key(label.slice(j).map(wordOf).join("")));
       const at = label.findIndex((w, j) => label.length - j <= 12 && from(j)), before = at > 0 ? wordOf(label[at - 1]) : "", known = at > 0 && from(at).label;
-      if (known && !CANON.has(key(before)) && !LIMIT.test(before) && !given(known) && !items.some(it => (CANON.get(key(it.label)) || it).label === known)
-        && (known === "DB" || ASIDE.test(before) || /^[a-z]+$/i.test(wordOf(label[at])))) leftover.push(restore(label.splice(0, at).join(" ")));
+      const skill = at < 0 && label.length > 1 && ABOUT.test(wordOf(label[0])) ? label.findIndex((w, j) => j && SKILLS.has(baseKey(label.slice(j).map(wordOf).join("")))) : 0;
+      if (skill > 0) leftover.push(restore(label.splice(0, skill).join(" ")));   // 射程 見える所 回避 40
+      const armed = last && hurts(last.label), hands = label.findIndex(w => !HANDS_ONLY.test(wordOf(w)));
+      if (at < 0 && hands > 0 && ((armed && !apart) || ((armed || open) && !hurts(label.slice(hands).map(wordOf).join(""))))) label.splice(0, hands); // 日本刀 50 1D10+DB 両手 回避 40 , but not 、両手 パンチ 40
+      const weapon = armed && at > 0 && /^耐久/.test(key(wordOf(label[at]))); // 日本刀 50 1D10+DB 両手 耐久力 20
+      if (known && !CANON.has(key(before)) && !LIMIT.test(before) && (weapon || (!given(known) && !items.some(it => (CANON.get(key(it.label)) || it).label === known)
+        && (known === "DB" || ASIDE.test(before) || /^[a-z]+$/i.test(wordOf(label[at])))))) leftover.push(restore(label.splice(0, at).join(" ")));
       return label.map(wordOf).filter(w => /[\p{L}\p{N}]/u.test(w)).join(" ").trim();
     };
     const take = (k, item) => { // the dice at k are the damage of item. -> where to go on
@@ -526,6 +586,13 @@
       const t = tokens[i], word = restore(t);
       let next = tokens[i + 1] || "";
       if (/^[,/。]$/.test(t)) { flush(); continue; }
+      const about = aboutOf(t);
+      if (about) {
+        if (!/^[+\-]?\d/.test(tokens.find((x, j) => j > i && !aboutOf(x)) || "")) flush(); // 拳銃 射程15m 50% 1D10: still the name of 50
+        const n = /\d+(?:\.\d+)?/.exec(about.raw), of = /^\d+\/(\d+)$/.exec(about.raw); // 射程 タッチ: nothing to show , 装弾数 3/6
+        items.push({ label: about.label, value: n ? parseFloat(n[0]) : null, max: of ? parseFloat(of[1]) : null, raw: about.raw, damage: "", note: "", about: true, quiet: !n });
+        continue;
+      }
       if (t.length > 1 && NUM.test(next) && isNote(t.slice(-1)) && damageIn(restore(t.slice(-1)))) { tokens.splice(i--, 1, t.slice(0, -1), t.slice(-1)); continue; } // こぶし(1D3) 50
       if (isNote(t)) {
         const told = damageIn(word), db = DB_NOTE.exec(word), dice = SAYS_DAMAGE.test(word) ? ["dmg", told] : [told];
@@ -547,11 +614,12 @@
       if (glued && (label.length ? ASIDE.test(wordOf(label[label.length - 1])) : !last || tokens[i - 1] === "," || !hurts(last.label))) { flush(); tokens.splice(i--, 1, glued[1], glued[2]); continue; }
       if (label.length && NUM.test(t)) {
         const name = named();
-        if (!name || DAMAGE_WORD.test(name) || DAMAGE_OF.test(name)) { label.push(t); flush(); continue; } // 〉 45 , ダメージ 5
+        if (!name || NO_NAME.test(name) || DAMAGE_WORD.test(name) || DAMAGE_OF.test(name)) { label.push(t); flush(); continue; } // 〉 45 , ダメージ 5
         const [a, b] = t.split("/");
         const item = { label: name, value: parseFloat(a), max: b == null ? null : parseFloat(b), raw: a, damage: "", note: "" };
         label = [];
         items.push(item);
+        if (UNIT_ONLY.test(next = tokens[i + 1] || "") && !NUM.test(tokens[i + 2] || "")) { item.unit = true; tokens.splice(i + 1, 1); } // 移動 9 m 回避 40
         if (kindOf(item) !== "skill" || ABOUT.test(name)) {                      // HP 12 1D6: not its damage
           if (!ABOUT.test(name)) last = null;                                    // かぎ爪 45 攻撃回数 2 1D6: still かぎ爪
           if (isNote(next = tokens[i + 1] || "") && !SAYS_DAMAGE.test(restore(next))) i++; // STR 13(3D6)
@@ -562,6 +630,8 @@
         i = after(i + 1, item) - 1;
         continue;
       }
+      if (!label.length && NUM.test(t) && last && hurts(last.label) && tokens[i - 1] !== "," && !NUM.test(tokens[i + 2] || "")
+        && (/^[回発](?:攻撃|射撃)?$/.test(next) || (UNIT_ONLY.test(next) && !/^(?:mm|ミリ)/.test(next)))) { label.push(t, next); flush(); i++; continue; } // 拳銃 50 1D10 15 m 回避 40
       if (DICE_START.test(t)) {
         const before = label.length ? wordOf(label[label.length - 1]) : "", of = DAMAGE_OF.exec(before);
         const said = DAMAGE_WORD.test(before) || !!of;                            // ダメージ 1d6 , こぶしダメージ 1d6
@@ -586,10 +656,38 @@
         i = take(i, item) - 1;
         continue;
       }
+      if (!label.length) apart = !i || tokens[i - 1] === ",";
       label.push(t);
     }
     flush();
     return { items, leftover, stopped: false };
+  }
+
+  // 耐久力 told with 射程 or 装弾数 is the weapon's. Right behind an attack it is, too, when the NPC has an HP besides: HP 12 / 日本刀
+  // 50% 1D10+DB 耐久力 20. Marks those "sure" and "maybe". open: is the line above about a weapon? within: or what stands in front in this line?
+  // -> is this one?
+  function weaponHp(items, open, sure, within) {
+    const isHp = it => it.value != null && it.max == null && !it.about && /^耐久/.test(key(it.label)) && CANON.has(key(it.label));
+    const isAbout = it => it.about || (!CANON.has(key(it.label)) && ABOUT.test(it.label));
+    const canon = it => (it && CANON.get(key(it.label))) || { label: "" };
+    const attacks = it => it.damage || !it.label || (!canon(it).kind && (it.value == null || (kindOf(it) === "skill" && hurts(it.label))));
+    let strong = sure, held = null;
+    open = within || (open && items.every(it => isHp(it) || isAbout(it)));
+    items.forEach((it, i) => {
+      if (isHp(it) && open && !held && !/^(?:MP|SAN|LUK|MOV|BLD|[A-Z]{3})$/.test(canon(items[i + 1]).label)) { // 耐久力 12 MP 5: of the NPC
+        held = it;
+        it.weapon = strong ? "sure" : "maybe";
+      } else if (isAbout(it)) {
+        open = true;
+        strong = strong || /射程|故障|装弾|装填|弾数|刃渡り/.test(it.label);      // 全長 5m and 重さ 200kg may tell of a body
+        if (held && strong) held.weapon = "sure";
+      } else if (canon(it).label !== "DB") {
+        open = !!attacks(it);
+        strong = sure;
+        held = null;
+      }
+    });
+    return open && !held;
   }
 
   // ---- lines of a block
@@ -667,11 +765,19 @@
   // 「いらっしゃい」「また来たのかい」: each of them is a line of its own
   const speeches = text => /^(?:「[^「」]*」\s*){2,}$/.test(text) ? text.match(/「[^「」]*」/g) : [text];
 
+  const ALONE_TO = new RegExp(`^\\s*(?:$|${/[、,。\/|(]|・?\s*/.source}(?:${ABOUT_WORDS}|${HANDS}))`, "i"); // behind the dice: 1D10、… , 1D10 射程 15m
+  const BEHIND_NOTE = /^([^\s()]*d\d+[^()]*\([^()]*\))\s*(?=[^\s\d、,。()]+[\s:]*\d+\s*(?:$|[%、,/|(]|\d*d\d))/i; // 1D10+DB(両手) 回避 40
+  const BEHIND_HANDS = new RegExp(`(\\s${HANDS})\\s+(?=[^\\s\\d${/、,。()/.source}]+[\\s:]*\\d)`, "g"); // 1D10+DB 両手 回避 40
+  const HEAD_END = new RegExp(`(?:${/[、,。|]|\/(?!\s*\d)|・/.source}(?=\\s*${HANDS}))${OUTSIDE}`);
+  const twoHp = s => { const n = (s.match(/耐\s*久/g) || []).length; return n > 1 || (n > 0 && /HP|ヒットポイント|体力/i.test(s)); };
+
   // かぎ爪ダメージ / かぎ爪ダメージ（拘束）, in the page's language
   const damageLabel = (label, note) => (note ? tr("{label}ダメージ（{note}）", { label, note }) : tr("{label}ダメージ", { label })).trim();
 
   // hints, noDb: the messages, and the NPCs whose DB nothing tells, are added to these
-  function readBlock(rows, o, labelsOut, hints, noDb) {
+  // own: has the NPC an HP besides the 耐久力 behind an attack? Read once to see
+  function readBlock(rows, o, labelsOut, hints, noDb, own) {
+    if (own == null) own = twoHp(rows.map(r => r.text).join("\n").normalize("NFKC")) && readBlock(rows, o, new Map(), [], [], false).ownHp;
     const lines = joinLines(rows);
     const c = {
       line: rows[0].line, name: "", memo: "", initiative: null, externalUrl: "", commands: "", color: "", size: null,
@@ -683,6 +789,7 @@
     let count = 1, section = "stats", weapon = "", lastSkill = null;
     let oneSkillAt = -1, title = { at: -1, text: "" }; // the last line with just one attack, and the last one that is nothing but a word
     let db = null, without = false; // the value of DB, "DB なし"
+    let aboutWeapon = false; // the line above ends with an attack, or with what is told about it
     // read: what came out of the line, keys: the label each of them came from (to choose its kind again)
     const source = (l, state, read, keys) => c.source.push({ line: l.line, text: l.raw.join("\n"), state, read: (read || []).map(noAlone), keys: keys || [] });
 
@@ -721,7 +828,8 @@
         return;
       }
       if (/^https?:\/\/\S+$/.test(nfkc)) { c.externalUrl = nfkc; source(l, "read", [tr("参照 URL")]); return; }
-      let text = nfkc;
+      let text = nfkc, open = aboutWeapon, within = false;
+      aboutWeapon = false;
       const sec = sectionOf(nfkc);
       if (sec) {
         const none = NOTHING.test(sec.rest); // 呪文: なし opens nothing: what follows is read
@@ -749,14 +857,18 @@
         if (!/[\p{L}\p{N}]/u.test(text)) { prose.push(plain); source(l, "skip"); return; }
       }
       if (saysNoDb(text)) without = true;
-      if (ABOUT.test(text)) { // こぶし / 射程: タッチ / ダメージ 1D3+DB
+      const often = section === "palette" ? text : dropOften(text);
+      const word = section !== "palette" && (HANDS_ONLY.test(often) || (often !== text && !/[\p{L}\p{N}]/u.test(often)) || (ABOUT.test(often) && !/\d/.test(often))); // 両手 , 1R2回攻撃 , 射程タッチ
+      text = often;
+      if (word || ABOUT.test(text)) { // こぶし / 射程: タッチ / ダメージ 1D3+DB
         if (title.at === idx - 1) title.at = idx;
         if (oneSkillAt === idx - 1) oneSkillAt = idx;
       }
+      if (word) { aboutWeapon = open; if (section !== "weapons") prose.push(plain); source(l, "skip"); return; }
       const above = lastSkill && !lastSkill.damage && title.at !== idx - 1 ? lastSkill : null; // waits for its damage
       // the damage of the skill above: 1d6のダメージ, or 1D3+DB when that line has one attack
       const dice = DICE_START.test(text) ? DICE.exec(text)[0] : "", behind = text.slice(dice.length);
-      const alone = /^\s*(?:$|[、,。/|(])/.test(behind) && !/d100$/i.test(dice), withDbDice = alone && /DB/i.test(dice);
+      const alone = ALONE_TO.test(behind) && !/d100$/i.test(dice), withDbDice = alone && /DB/i.test(dice);
       const damageLine = dice && lastSkill && !lastSkill.damage && !/【/.test(text) && (/ダメージ|威力/.test(text) || (oneSkillAt === idx - 1 && alone));
       // the damage of a weapon or word above, or nobody's
       const apart = dice && !damageLine && !/【/.test(text) && (/^\s*の(?:ダメージ|威力)|^ダメージ/.test(behind) || (alone && weapon) || (withDbDice && title.at === idx - 1));
@@ -772,8 +884,9 @@
       }
       if (damageLine || (lastSkill && /^(?:もしくは|または|or)\s*\d*[dD]\d+/i.test(text))) { // 1d6のダメージ (on its own line)
         const alt = !damageLine;
-        const [head, ...others] = text.replace(/^(?:もしくは|または|or)\s*/i, "").split(/[、,。|]|\/(?!\s*\d)/);
-        const more = others.filter(t => /\d/.test(t) && !ABOUT.test(t.trim())); // 1D3+DB、射程 3m、回避 40
+        const [told1, ...others] = text.replace(/^(?:もしくは|または|or)\s*/i, "").replace(ABOUT_NEXT, " , ").replace(BEHIND_NOTE, "$1 , ").replace(BEHIND_HANDS, "$1 , ").split(HEAD_END), head = told1.split(/[、,。|]|\/(?!\s*\d)/)[0];
+        const more = others.filter(t => ABOUT.test(t.trim()) ? section !== "weapons" : /\d/.test(t)); // 1D3+DB、射程 3m、回避 40
+        open = aboutWeapon = within = true;
         const p = prepare(head);
         const [tok, ...rest] = p.text.split(" ");
         const item = { damage: "", note: "" };
@@ -790,8 +903,8 @@
       // (ダメージ1d8/ 装弾数6 /…) or (1D3+DB) under a skill
       if (/^[(（][^)）]*[)）]\s*。?\s*$/.test(text) && section !== "weapons" && !DB_NOTE.test(text)) {
         const told = damageIn(text.replace(/\s*。?\s*$/, ""));
-        if (told && above) { setDice(above, told); source(l, "read", [tr("{label}のダメージ {damage}", { label: above.label, damage: told })]); return; }
-        if (!told) { source(l, "skip"); return; }
+        if (told && above) { setDice(above, told); aboutWeapon = true; source(l, "read", [tr("{label}のダメージ {damage}", { label: above.label, damage: told })]); return; }
+        if (!told) { aboutWeapon = open; source(l, "skip"); return; }
       }
       let p = prepare(text);
       const [first, second] = p.text.split(" "), firstWord = restoreWith(p.prot)(first || "");
@@ -834,31 +947,38 @@
         prose.push(...rest);
         p = prepare(data);
       }
-      const { items, leftover, stopped } = readItems(p.text, p.prot, above, label => c.status.concat(c.params).some(x => x.label === label));
+      const { items, leftover, stopped } = readItems(p.text, p.prot, above, label => c.status.concat(c.params).some(x => x.label === label), open);
       // what follows a spell is its description, not data that was missed
       if (stopped) prose.push(leftover.pop());
+      const now = !!(above && above.damage);                                       // the damage of the skill above was in this line
+      aboutWeapon = weaponHp(items, open || now, section === "weapons", within || (now && DAMAGE_FIRST.test(text)));
       const read = [], keys = [];
-      let attacks = 0;
-      if (above && above.damage) { read.push(tr("{label}のダメージ {damage}", { label: above.label, damage: diceOf(above) })); keys.push(""); }
+      let attacks = 0, used = false;
+      if (above && above.damage) { used = true; read.push(tr("{label}のダメージ {damage}", { label: above.label, damage: diceOf(above) })); keys.push(""); }
       for (const it of items) {
+        if (it.quiet) continue;
         if (!it.label) { // a damage alone: the word on the line above may be its name
           const s = { label: title.at === idx - 1 ? title.text : "", value: null, damage: it.damage, note: it.note, alts: it.alts };
+          used = true;
           skills.push(s);
           lastSkill = s;
           read.push(s.label ? tr("{label}のダメージ {damage}", { label: s.label, damage: diceOf(s) }) : `${damageLabel("", s.note)} ${diceOf(s)}`);
           keys.push("");
           continue;
         }
-        const k = key(it.label), known = CANON.get(k), auto = kindOf(it);
+        const weapon = it.weapon === "sure" || (!!it.weapon && own);
+        const k = weapon ? WEAPON_HP : key(it.label), known = weapon ? null : CANON.get(k), auto = weapon ? "ignore" : kindOf(it);
         const kind = (o.labels && o.labels[k]) || auto;
-        const label = known ? known.label : it.label.replace(/:/g, FULL_COLON);
+        const label = weapon ? tr("武器の耐久力") : known ? known.label : it.label.replace(/:/g, FULL_COLON);
         // written: as the scenario wrote it (耐久力), label: what it becomes (HP)
-        const entry = labelsOut.get(k) || { label, written: it.label, key: k, auto, kind, known: !!known || SKILLS.has(baseKey(it.label)), count: 0 };
+        const entry = labelsOut.get(k) || { label, written: weapon ? label : it.label, key: k, auto, kind, known: !!known || weapon || ABOUT.test(it.label) || SKILLS.has(baseKey(it.label)), count: 0 };
         entry.count++;
         labelsOut.set(k, entry);
         keys.push(k);   // one for each read.push() below
         const dbBefore = db; // told with every damage: 1D3+DB(+1D4)
         if (label === "DB") db = normDb(it.raw);
+        if (label === "HP" && !it.weapon) c.ownHp = true;
+        if (kind !== "ignore" || auto !== "ignore") used = true;
         if (kind === "ignore") { read.push(tr("（使わない）{label}", { label })); continue; }
         if (it.damage && kind !== "skill") skills.push({ label, value: null, damage: it.damage, note: it.note, alts: it.alts }); // chosen to be a parameter
         if (kind === "initiative") { c.initiative = it.value; read.push(tr("イニシアチブ {value}", { value: it.value })); continue; }
@@ -869,12 +989,13 @@
           if (at >= 0) c.status[at] = s; else c.status.push(s);
           read.push(`${label} ${s.value}${s.max !== s.value ? "/" + s.max : ""}`);
         } else if (kind === "param") {
-          const value = label === "DB" ? db : it.value == null || /^[+\-]/.test(it.raw) ? it.raw : String(it.value);
+          const value = label === "DB" ? db : it.value == null || it.about || /^[+\-]/.test(it.raw) ? it.raw : String(it.value);
           const at = c.params.findIndex(x => x.label === label);
           if (at >= 0) c.params[at].value = value; else c.params.push({ label, value });
           read.push(`${label} ${value}`);
         } else {
-          const s = { label, value: it.value, damage: it.damage || (it.value == null ? it.raw : ""), note: it.note, alts: it.alts };
+          const s = { label, value: it.value, damage: it.damage, note: it.note, alts: it.alts };
+          if (it.value == null && !it.damage) setDice(s, it.raw);                  // chosen: ショットガン 4D6/2D6/1D6
           skills.push(s);
           if (hurts(label)) { lastSkill = s; attacks++; }
           read.push(label + (s.value == null ? "" : " " + s.value) + (s.damage ? tr("（ダメージ {damage}）", { damage: diceOf(s) }) : ""));
@@ -883,7 +1004,7 @@
       if (attacks === 1) oneSkillAt = idx;
       const unread = leftover.filter(hasDigit);
       source(l, unread.length ? (read.length ? "partial" : "unread") : read.length ? "read" : "skip", read.concat(unread.map(t => `⚠${t}`)), keys); // ⚠ marks what was not read
-      if (!read.length && !unread.length) prose.push(plain);
+      if (!used && !unread.length) prose.push(plain);
     });
 
     // Damages listed apart: 日本刀 90% + 武器: 日本刀 / ダメージ1D10+DB. Without a skill of that name they stay lines of their own.
@@ -957,6 +1078,7 @@
       const c = readBlock(b, o, labels, warnings, noDb);
       let n = c.count;
       delete c.count;
+      delete c.ownHp;
       if (n > MAX_COPIES) { warnings.push(tr("{line} 行目「{name}」は {max} 体までにしました。", { line: c.line, name: c.name, max: MAX_COPIES })); n = MAX_COPIES; }
       if (n <= 1) { chars.push(c); continue; }
       for (let i = 0; i < n; i++) chars.push(Object.assign(JSON.parse(JSON.stringify(c)), { name: numbered(c.name, suffix(i, n, o.suffix)) }));
@@ -976,7 +1098,7 @@
   // (the word stays: an empty line would end the NPC)
   const ABOUT_WEAPON = /(ダメージ|威力)\s*:?\s*[+\-]?\d.*$/gm;
   const charsOf = text => parseMemo(text.normalize("NFKC").replace(ABOUT_WEAPON, "$1")).chars;
-  const labelsOf = c => c.source.flatMap(l => l.keys).filter(Boolean).map(k => CANON.has(k) ? CANON.get(k).label : k);
+  const labelsOf = c => c.source.flatMap(l => l.keys).filter(k => k && k !== WEAPON_HP && (CANON.has(k) || !ABOUT.test(k))).map(k => CANON.has(k) ? CANON.get(k).label : k);
 
   function isAnother(above, below) {
     const blank = /\n\s*\n/; // only the two that touch are read

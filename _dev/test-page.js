@@ -156,6 +156,14 @@ const parts = {
     await page.click("#chars tr:nth-child(1) td.copy button");
     same("dice glued to a name get their space, in the sheet and in the copy", [(await text("#sheet .palette")).split("\n"), (await clip()).data.commands.split("\n")],
       Array(2).fill(["CCB<=45 【しっぽ】", "1d3 【しっぽのダメージ】"]));
+    await type("#memo", "番犬\nHP 9\n拳銃 50% 1D10、射程 15m、耐久力 8");
+    same("what is told about a weapon is not used", [(await text("#sheet .palette")).split("\n"), await text("#chars td.stat"), await page.$$eval("#sourceRows .src:last-child .chip", l => l.map(x => x.textContent))],
+      [["CCB<=50 【拳銃】", "1D10 【拳銃ダメージ】"], "HP 9", ["拳銃 50（ダメージ 1D10）", "（使わない）射程", "（使わない）武器の耐久力"]]);
+    await page.click("#sourceRows .chip:has-text('（使わない）射程')");
+    await page.selectOption("#sourceRows select", "param");
+    await page.click("#chars tr:nth-child(1) td.copy button");
+    same("unless it is chosen: then with its unit", (await clip()).data.params, [{ label: "射程", value: "15m" }]);
+    await page.click("#undo");
     await type("#memo", before);
 
     await page.click("#confirmChars");

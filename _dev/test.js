@@ -295,6 +295,69 @@ test("memo: damages that are nobody's, weapons, and dice that are left over", ()
   assert.deepStrictEqual([chosen.params, chosen.commands], [[{ label: "かぎ爪", value: "45" }], "1D6 【かぎ爪ダメージ】"]);
 });
 
+// 拳銃 50% 1D10、射程 15m、故障 98、耐久力 8: only the attack and its damage are rolled, and the NPC keeps its own HP.
+test("memo: what is told about a weapon is no roll, and not the HP of the NPC", () => {
+  const read = (t, labels) => P.parseMemo("番犬\n" + t, { roll: "ccb", labels });
+  // the palette, what the NPC has besides DB, and what could not be read or looks like two NPCs
+  const of = (t, labels) => {
+    const { chars: [c], warnings } = read(t, labels);
+    return [c.commands, c.status.concat(c.params).filter(x => x.label !== "DB").map(x => `${x.label} ${x.value}`).join(),
+      c.source.flatMap(s => s.read).filter(r => /^⚠/.test(r)).concat(warnings.filter(w => /回出てきます/.test(w))).join()];
+  };
+  const GUN = "CCB<=50 【拳銃】\n1D10 【拳銃ダメージ】", SWORD = "CCB<=50 【日本刀】\n1D10{DB} 【日本刀ダメージ】", DODGE = "CCB<=40 【回避】";
+  const ATTACKS = [["拳銃 50% 1D10", GUN], ["拳銃 50%、ダメージ 1D10", GUN], ["〈拳銃〉50\nダメージ：1D10", GUN], ["日本刀 50% 1D10+DB", SWORD], ["日本刀 50%\n1D10 ＋ DB", SWORD]];
+  const TOLD = [["射程 15m", "故障 98", "耐久力 8"], ["射程：１５ｍ", "故障ナンバー：98", "耐久力：8"], ["射程15/30/45m", "故障№98", "耐久力8"], ["射程 タッチ", "貫通○", "耐久 8"],
+    ["基本射程 15ヤード以内", "故障 98-00", "耐久値8"], ["【射程】DEX/5m", "1R2回攻撃", "【耐久力】8"], ["両手", "射程 15", "耐久力 8"], ["重さ 1.2kg", "1ラウンドに2回まで", "射程距離 5メートル", "耐久力 8"]];
+  const wrong = [];
+  let n = 0;
+  for (const [attack, rolls] of ATTACKS) for (const told of TOLD) for (const sep of ["、", " ", "　", "・", "／", " | ", "\n", "\n・"]) for (const [front, back, has] of [["HP 12\n", "", "HP 12"], ["", "\nHP 12", "HP 12"], ["耐久力 12 MP 5\n", "", "HP 12,MP 5"]])
+    for (const after of ["", "\n回避 40", ...(/\n/.test(sep) ? [] : [sep + "回避 40"])]) { // 耐久力 8、回避 40 on a line of its own may be the NPC's
+      const text = front + [attack, ...told].join(sep) + after + back, got = of(text);
+      n++;
+      if (got[0] !== rolls + (after ? "\n" + DODGE : "") || got[1] !== has || got[2]) wrong.push(JSON.stringify(text) + " => " + JSON.stringify(got));
+    }
+  assert.ok(n > 2000 && !wrong.length, `${wrong.length} of ${n}, like ${wrong.slice(0, 5).join("\n")}`);
+  const attack = (name, dice = "1D6") => `CCB<=50 【${name}】\n${dice} 【${name}ダメージ】`;
+  for (const [t, ...want] of [
+    // how often and how many: statuses
+    ["HP 12\n拳銃 50% 1D10 攻撃回数 2 装弾数 6発 耐久力 8", GUN, "HP 12,攻撃回数 2,装弾数 6", ""],
+    // no other HP: 耐久力 is the HP as ever, but not next to 射程 or among the weapons
+    ["日本刀 50% 1D10+DB 耐久力 20", SWORD, "HP 20", ""],
+    ["拳銃 50% 1D10 耐久力 12 MP 5", GUN, "HP 12,MP 5", ""],
+    ["全長 5m、重さ 200kg、耐久力 18\n拳銃 50% 1D10", GUN, "HP 18", ""],
+    ["拳銃 50% 1D10 射程 15m 耐久力 8", GUN, "", ""],
+    ["武器：\n日本刀 50% 1D10+DB 耐久力 20", SWORD, "", ""],
+    // in brackets
+    ["拳銃 50%（1D10／射程15m／故障98）", GUN, "", ""],
+    ["拳銃 50%\n（1D10 射程 15m）", GUN, "", ""],
+    // names that only begin like them, or have one in them
+    ["範囲攻撃 50% ダメージ 2D6", attack("範囲攻撃", "2D6"), "", ""],
+    ["範囲攻撃 50%\n2D6", attack("範囲攻撃", "2D6"), "", ""],
+    ["距離を詰める 50%（1D6）", attack("距離を詰める"), "", ""],
+    ["1R2回攻撃 50% 1D6", attack("1R2回攻撃"), "", ""],
+    ["かぎ爪 1R2回 50% 1D6", attack("かぎ爪"), "", ""],
+    ["拳銃 50%\n1D10、コルト・ガバメント 50% 1D6", GUN + "\n" + attack("コルト・ガバメント"), "", ""],
+    ["拳銃 50% 1D10、両手 パンチ 50% 1D6", GUN + "\n" + attack("両手 パンチ"), "", ""],
+    // the number ends with its unit: the name behind it stays whole
+    ["拳銃 50% 1D10 射程 15 回避 40", GUN + "\n" + DODGE, "", ""],
+    ["拳銃 50% 1D10 射程 15 人類学 40", GUN + "\nCCB<=40 【人類学】", "", ""],
+    ["射程 15 ミリタリー知識 40", "CCB<=40 【ミリタリー知識】", "", ""],
+    ["射程 STRm 回避 40", DODGE, "", ""],
+    ["日本刀 50% 1D10+DB/2 回避 40", "CCB<=50 【日本刀】\n1D10{DB}/2 【日本刀ダメージ】\n" + DODGE, "", ""],
+    ["移動 9m 回避 40", DODGE, "MOV 9", ""],
+    ["移動 8m/R・回避 40", DODGE, "MOV 8", ""],
+    ["身長170cm体重60kg、回避 40", DODGE, "", ""],
+    // nothing tells what it is
+    ["拳銃 50% 1D10 15m 回避 40", GUN + "\n" + DODGE, "", "⚠15 m"],
+  ]) assert.deepStrictEqual(of(t), want, t);
+  // they can be chosen: 射程 with its unit, and the 耐久力 of the weapon apart from that of the NPC
+  const both = "HP 12\n拳銃 50% 1D10、射程 15m、耐久力 8";
+  assert.deepStrictEqual(read(both).chars[0].source[2].read, ["拳銃 50（ダメージ 1D10）", "（使わない）射程", "（使わない）武器の耐久力"]);
+  assert.deepStrictEqual(read(both).labels.map(l => [l.label, l.kind, l.known]), [["HP", "status", true], ["拳銃", "skill", true], ["射程", "ignore", true], ["武器の耐久力", "ignore", true]]);
+  assert.deepStrictEqual(of(both, { [P.key("射程")]: "param", [P.key("武器の耐久力")]: "status" }), [GUN, "HP 12,武器の耐久力 8,射程 15m", ""]);
+  assert.strictEqual(of("ショットガン 4D6/2D6/1D6", { [P.key("ショットガン")]: "skill" })[0], ["4D6", "2D6", "1D6"].map(d => d + " 【ショットガンダメージ】").join("\n"));
+});
+
 test("memo: a damage that is the DB alone shows as such, in the source and in the memo", () => {
   const c = P.parseMemo("番犬\n触手 80% ダメージ DB\n暗い所では、触手 40% ダメージ DB。音に寄ってくる。", { roll: "ccb", proseToMemo: true }).chars[0];
   assert.ok(!/0D0/.test(JSON.stringify(c)), JSON.stringify(c));
@@ -374,6 +437,7 @@ test("gaps: the rest of the same NPC, or no NPC at all, is left as it is", () =>
   const [a, b] = NPCS, none = { front: "", back: "" };
   assert.deepStrictEqual(P.gaps(a, "技能\n聞き耳 55 回避 30", ""), none);       // no name
   assert.deepStrictEqual(P.gaps(a, "探索の技能\n聞き耳 55 隠れる 30", ""), none); // a heading nobody knows, but nothing given twice
+  assert.deepStrictEqual(P.gaps(a + "\n拳銃 50% 1D10\n射程 15m 耐久力 8", "散弾銃\n射程 30m 故障 98\n4D6", ""), none); // another weapon
   assert.deepStrictEqual(P.gaps("黒い影 ×3\n", b, ""), none);                       // only the name so far
   assert.deepStrictEqual(P.gaps(a.slice(0, 9), b, a.slice(9)), none);               // inside a line
   assert.deepStrictEqual(P.gaps(a, " \n", b), none);
